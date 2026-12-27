@@ -7,6 +7,8 @@ import SwiftUI
 /// native `NSMenu`.
 @MainActor
 final class StatusBarController: NSObject, NSPopoverDelegate {
+    private static let popoverWidth: CGFloat = 376
+
     private let model: AppModel
     private let statusItem: NSStatusItem
     private let popover: NSPopover
@@ -15,6 +17,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private var lastTrayRender = Date.distantPast
     private var globalClickMonitor: Any?
+    private var currentPopoverHeight: CGFloat
 
     init(model: AppModel) {
         self.model = model
@@ -26,6 +29,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             action: #selector(toggleAutostart),
             keyEquivalent: ""
         )
+        self.currentPopoverHeight = CGFloat(PopoverHeightBounds.clamp(model.settings.popoverHeight))
         super.init()
 
         configureStatusButton()
@@ -44,7 +48,9 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     private func configurePopover() {
-        popover.contentSize = NSSize(width: 376, height: 540)
+        let initialHeight = clampedPopoverHeight(Double(currentPopoverHeight))
+        currentPopoverHeight = initialHeight
+        popover.contentSize = NSSize(width: Self.popoverWidth, height: initialHeight)
         popover.behavior = model.settings.keepPopoverOpen ? .applicationDefined : .transient
         popover.animates = true
         popover.delegate = self
@@ -53,11 +59,70 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             model: model,
             onClosePopover: { [weak self] in
                 self?.closePopover()
+            },
+            onReadHeight: { [weak self] in
+                self?.currentPopoverHeight ?? CGFloat(PopoverHeightBounds.defaultHeight)
+            },
+            onResizeHeight: { [weak self] proposed in
+                self?.applyInteractivePopoverHeight(proposed)
+            },
+            onCommitHeight: { [weak self] proposed in
+                self?.commitPopoverHeight(proposed)
+            },
+            onResetHeight: { [weak self] in
+                self?.resetPopoverHeight()
             }
         )
         let hosting = NSHostingController(rootView: rootView)
+        hosting.sizingOptions = []
         hosting.view.wantsLayer = true
         popover.contentViewController = hosting
+    }
+
+    private func availablePopoverScreenHeight() -> Double? {
+        let screen = statusItem.button?.window?.screen ?? NSScreen.main
+        guard let screen else { return nil }
+        let visible = screen.visibleFrame
+        if let button = statusItem.button, let win = button.window {
+            let rectInWin = button.convert(button.bounds, to: nil)
+            let rectOnScreen = win.convertToScreen(rectInWin)
+            let belowBar = Double(rectOnScreen.minY - visible.minY)
+            if belowBar > 0 {
+                return min(belowBar, Double(visible.height))
+            }
+        }
+        return Double(visible.height)
+    }
+
+    private func clampedPopoverHeight(_ proposed: Double) -> CGFloat {
+        CGFloat(PopoverHeightBounds.clamp(proposed, availableScreenHeight: availablePopoverScreenHeight()).rounded())
+    }
+
+    private func applyInteractivePopoverHeight(_ proposed: CGFloat) {
+        let target = clampedPopoverHeight(Double(proposed))
+        guard abs(target - currentPopoverHeight) >= 0.5 else { return }
+        currentPopoverHeight = target
+        let prevAnim = popover.animates
+        popover.animates = false
+        popover.contentSize = NSSize(width: Self.popoverWidth, height: target)
+        popover.animates = prevAnim
+    }
+
+    private func commitPopoverHeight(_ proposed: CGFloat) {
+        let target = clampedPopoverHeight(Double(proposed))
+        currentPopoverHeight = target
+        let prevAnim = popover.animates
+        popover.animates = false
+        popover.contentSize = NSSize(width: Self.popoverWidth, height: target)
+        popover.animates = prevAnim
+        model.savePopoverHeight(Double(target))
+    }
+
+    private func resetPopoverHeight() {
+        let target = clampedPopoverHeight(PopoverHeightBounds.defaultHeight)
+        currentPopoverHeight = target
+        popover.contentSize = NSSize(width: Self.popoverWidth, height: target)
+        model.savePopoverHeight(Double(target))
     }
 
     private func configureContextMenu() {
@@ -167,6 +232,11 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     func showPopover() {
         guard let button = statusItem.button else { return }
         syncPopoverBehavior()
+        // Re-clamp remembered height against the active screen so moving from
+        // an external monitor back to a laptop display never overflows the Dock.
+        let target = clampedPopoverHeight(model.settings.popoverHeight)
+        currentPopoverHeight = target
+        popover.contentSize = NSSize(width: Self.popoverWidth, height: target)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         installGlobalClickMonitor()

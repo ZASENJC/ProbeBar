@@ -1,9 +1,14 @@
+import AppKit
 import ProbeBarCore
 import SwiftUI
 
 struct PopoverView: View {
     @Bindable var model: AppModel
     let onClosePopover: () -> Void
+    let onReadHeight: () -> CGFloat
+    let onResizeHeight: (CGFloat) -> Void
+    let onCommitHeight: (CGFloat) -> Void
+    let onResetHeight: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,15 +36,26 @@ struct PopoverView: View {
             Divider()
 
             nodeListSection
+                .frame(maxHeight: .infinity)
 
             Divider()
 
             footerBar
                 .padding(.horizontal, 12)
-                .padding(.vertical, 7)
+                .padding(.top, 6)
+                .padding(.bottom, 2)
+
+            PopoverResizeHandle(
+                onReadHeight: onReadHeight,
+                onResizeHeight: onResizeHeight,
+                onCommitHeight: onCommitHeight,
+                onResetHeight: onResetHeight
+            )
+            .frame(height: 12)
+            .help("上下拖动调整面板高度，双击恢复默认高度")
         }
         .frame(width: 376)
-        .frame(minHeight: 320, maxHeight: 620)
+        .frame(maxHeight: .infinity)
     }
 
     // MARK: - Header
@@ -484,5 +500,119 @@ private struct TinyDotLabelStyle: LabelStyle {
             configuration.icon.font(.system(size: 6))
             configuration.title.foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Native AppKit bottom resize handle using screen-space mouse coordinates so
+/// resizing `NSPopover` never jitters from view-local coordinate feedback.
+private struct PopoverResizeHandle: NSViewRepresentable {
+    let onReadHeight: () -> CGFloat
+    let onResizeHeight: (CGFloat) -> Void
+    let onCommitHeight: (CGFloat) -> Void
+    let onResetHeight: () -> Void
+
+    func makeNSView(context: Context) -> ResizeGripNSView {
+        let view = ResizeGripNSView()
+        view.onReadHeight = onReadHeight
+        view.onResizeHeight = onResizeHeight
+        view.onCommitHeight = onCommitHeight
+        view.onResetHeight = onResetHeight
+        return view
+    }
+
+    func updateNSView(_ nsView: ResizeGripNSView, context: Context) {
+        nsView.onReadHeight = onReadHeight
+        nsView.onResizeHeight = onResizeHeight
+        nsView.onCommitHeight = onCommitHeight
+        nsView.onResetHeight = onResetHeight
+    }
+}
+
+private final class ResizeGripNSView: NSView {
+    var onReadHeight: (() -> CGFloat)?
+    var onResizeHeight: ((CGFloat) -> Void)?
+    var onCommitHeight: ((CGFloat) -> Void)?
+    var onResetHeight: (() -> Void)?
+
+    private var isHovering = false
+    private var isDragging = false
+    private var dragStartMouseY: CGFloat = 0
+    private var dragStartHeight: CGFloat = 540
+    private var trackingArea: NSTrackingArea?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .resizeUpDown)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovering = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovering = false
+        needsDisplay = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onResetHeight?()
+            return
+        }
+        isDragging = true
+        dragStartMouseY = NSEvent.mouseLocation.y
+        dragStartHeight = onReadHeight?() ?? CGFloat(PopoverHeightBounds.defaultHeight)
+        NSCursor.resizeUpDown.push()
+        needsDisplay = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isDragging else { return }
+        // Popover hangs below the menu bar: dragging downwards lowers screen Y
+        // and increases popover height.
+        let delta = dragStartMouseY - NSEvent.mouseLocation.y
+        onResizeHeight?(dragStartHeight + delta)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isDragging else { return }
+        let delta = dragStartMouseY - NSEvent.mouseLocation.y
+        isDragging = false
+        NSCursor.pop()
+        needsDisplay = true
+        onCommitHeight?(dragStartHeight + delta)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let pillWidth: CGFloat = isDragging ? 44 : (isHovering ? 40 : 32)
+        let pillHeight: CGFloat = 3.5
+        let rect = NSRect(
+            x: (bounds.width - pillWidth) / 2,
+            y: (bounds.height - pillHeight) / 2,
+            width: pillWidth,
+            height: pillHeight
+        )
+        let alpha: CGFloat = isDragging ? 0.55 : (isHovering ? 0.38 : 0.20)
+        NSColor.labelColor.withAlphaComponent(alpha).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: pillHeight / 2, yRadius: pillHeight / 2).fill()
     }
 }

@@ -175,6 +175,13 @@ final class AppModel {
         commitSettingsNow()
     }
 
+    func savePopoverHeight(_ height: Double) {
+        let clamped = PopoverHeightBounds.clamp(height).rounded()
+        guard settings.popoverHeight != clamped else { return }
+        settings.popoverHeight = clamped
+        try? store.save(settings.sanitized())
+    }
+
     func setSort(_ key: NodeSortKey) {
         if sortKey == key {
             sortAscending.toggle()

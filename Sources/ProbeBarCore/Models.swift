@@ -103,6 +103,29 @@ public enum ChartRange: Int, Codable, CaseIterable, Sendable, Identifiable {
     }
 }
 
+public enum PopoverHeightBounds {
+    public static let minHeight: Double = 320
+    public static let defaultHeight: Double = 540
+    public static let hardMaxHeight: Double = 1100
+    /// Vertical clearance kept between the popover bottom and Dock/screen edge,
+    /// plus the popover arrow / bezel overhead.
+    public static let screenMargin: Double = 36
+
+    /// Clamp a desired popover height against both static bounds and the
+    /// currently available vertical space below the menu bar.
+    public static func clamp(_ proposed: Double, availableScreenHeight: Double? = nil) -> Double {
+        let base = proposed.isFinite ? proposed : defaultHeight
+        let upper: Double
+        if let avail = availableScreenHeight, avail.isFinite {
+            let screenCap = max(minHeight, avail - screenMargin)
+            upper = min(hardMaxHeight, screenCap)
+        } else {
+            upper = hardMaxHeight
+        }
+        return min(max(base, minHeight), max(minHeight, upper))
+    }
+}
+
 public struct AppSettings: Codable, Equatable, Sendable {
     public var backendURL: String
     public var backendKind: BackendKind
@@ -120,6 +143,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var hiddenNodes: [String]
     public var nodeBadge: NodeBadge
     public var keepPopoverOpen: Bool
+    public var popoverHeight: Double
 
     public static let `default` = AppSettings(
         backendURL: "",
@@ -135,7 +159,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         theme: .system,
         hiddenNodes: [],
         nodeBadge: .tags,
-        keepPopoverOpen: false
+        keepPopoverOpen: false,
+        popoverHeight: PopoverHeightBounds.defaultHeight
     )
 
     public init(
@@ -152,7 +177,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         theme: ThemeMode = .system,
         hiddenNodes: [String] = [],
         nodeBadge: NodeBadge = .tags,
-        keepPopoverOpen: Bool = false
+        keepPopoverOpen: Bool = false,
+        popoverHeight: Double = PopoverHeightBounds.defaultHeight
     ) {
         self.backendURL = backendURL
         self.backendKind = backendKind
@@ -168,6 +194,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.hiddenNodes = hiddenNodes
         self.nodeBadge = nodeBadge
         self.keepPopoverOpen = keepPopoverOpen
+        self.popoverHeight = popoverHeight
     }
 
     public func sanitized() -> AppSettings {
@@ -181,6 +208,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         copy.pollIntervalSecs = min(max(pollIntervalSecs, 1), 60)
         copy.cpuWarnPct = min(max(cpuWarnPct, 1), 100)
         copy.memWarnPct = min(max(memWarnPct, 1), 100)
+        copy.popoverHeight = PopoverHeightBounds.clamp(popoverHeight).rounded()
 
         var seen = Set<String>()
         copy.hiddenNodes = hiddenNodes
@@ -213,6 +241,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case hiddenNodes
         case nodeBadge
         case keepPopoverOpen
+        case popoverHeight
     }
 
     public init(from decoder: Decoder) throws {
@@ -232,6 +261,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         hiddenNodes = try c.decodeIfPresent([String].self, forKey: .hiddenNodes) ?? d.hiddenNodes
         nodeBadge = try c.decodeIfPresent(NodeBadge.self, forKey: .nodeBadge) ?? d.nodeBadge
         keepPopoverOpen = try c.decodeIfPresent(Bool.self, forKey: .keepPopoverOpen) ?? d.keepPopoverOpen
+        popoverHeight = try c.decodeIfPresent(Double.self, forKey: .popoverHeight) ?? d.popoverHeight
     }
 }
 

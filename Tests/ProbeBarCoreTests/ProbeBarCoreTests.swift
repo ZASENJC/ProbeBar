@@ -252,5 +252,38 @@ final class ProbeBarCoreTests: XCTestCase {
         XCTAssertEqual(loaded.credential, "my-secret-password")
         XCTAssertEqual(loaded.customUserAgent, "cfsm-custom")
         XCTAssertEqual(loaded.pollIntervalSecs, 60)
+        XCTAssertEqual(loaded.popoverHeight, PopoverHeightBounds.defaultHeight)
+    }
+
+    func testPopoverHeightBoundsAndPersistence() throws {
+        // Below minimum clamps to minHeight
+        XCTAssertEqual(PopoverHeightBounds.clamp(120), PopoverHeightBounds.minHeight)
+        // Above hard max clamps to hardMaxHeight
+        XCTAssertEqual(PopoverHeightBounds.clamp(2500), PopoverHeightBounds.hardMaxHeight)
+        // Small screen available height overrides larger remembered height
+        XCTAssertEqual(
+            PopoverHeightBounds.clamp(900, availableScreenHeight: 700),
+            700 - PopoverHeightBounds.screenMargin
+        )
+        // Tiny screen never drops below minHeight
+        XCTAssertEqual(
+            PopoverHeightBounds.clamp(500, availableScreenHeight: 300),
+            PopoverHeightBounds.minHeight
+        )
+        // Non-finite input falls back cleanly
+        XCTAssertEqual(PopoverHeightBounds.clamp(.nan), PopoverHeightBounds.defaultHeight)
+
+        // Persisting height round-trips without flagging a connection change
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("probebar-height-\(UUID().uuidString)")
+            .appendingPathComponent("settings.json")
+        defer { try? FileManager.default.removeItem(at: tmp.deletingLastPathComponent()) }
+        let store = SettingsStore(fileURL: tmp)
+        var s1 = AppSettings.default
+        s1.popoverHeight = 725.4
+        try store.save(s1)
+        let s2 = store.load()
+        XCTAssertEqual(s2.popoverHeight, 725)
+        XCTAssertFalse(s1.sanitized().connectionDiffers(from: s2))
     }
 }
