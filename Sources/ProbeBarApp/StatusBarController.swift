@@ -125,6 +125,12 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         model.savePopoverHeight(Double(target))
     }
 
+    func applySavedPopoverHeight() {
+        let target = clampedPopoverHeight(model.settings.popoverHeight)
+        currentPopoverHeight = target
+        popover.contentSize = NSSize(width: Self.popoverWidth, height: target)
+    }
+
     private func configureContextMenu() {
         let refreshItem = NSMenuItem(title: "立即刷新", action: #selector(refreshNow), keyEquivalent: "r")
         refreshItem.target = self

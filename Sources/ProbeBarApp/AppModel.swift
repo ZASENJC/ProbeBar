@@ -73,6 +73,7 @@ final class AppModel {
     var onPinChanged: ((Bool) -> Void)?
     var onThemeChanged: ((ThemeMode) -> Void)?
     var onOpenSettings: (() -> Void)?
+    var onResetPopoverHeight: (() -> Void)?
 
     init(store: SettingsStore = SettingsStore()) {
         self.store = store
@@ -180,6 +181,11 @@ final class AppModel {
         guard settings.popoverHeight != clamped else { return }
         settings.popoverHeight = clamped
         try? store.save(settings.sanitized())
+    }
+
+    func resetPopoverHeight() {
+        savePopoverHeight(PopoverHeightBounds.defaultHeight)
+        onResetPopoverHeight?()
     }
 
     func setAggregateChartMetric(_ metric: ChartMetric) {

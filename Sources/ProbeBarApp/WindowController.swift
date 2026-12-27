@@ -35,9 +35,13 @@ final class WindowController: NSObject, NSWindowDelegate {
         let hosting = NSHostingController(rootView: SettingsView(model: model))
         let window = NSWindow(contentViewController: hosting)
         window.title = "ProbeBar 设置"
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        window.setContentSize(NSSize(width: 540, height: 560))
-        window.minSize = NSSize(width: 480, height: 460)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.toolbarStyle = .unified
+        window.isMovableByWindowBackground = true
+        window.setContentSize(NSSize(width: 680, height: 540))
+        window.minSize = NSSize(width: 580, height: 450)
         window.isReleasedWhenClosed = false
         window.center()
         window.delegate = self

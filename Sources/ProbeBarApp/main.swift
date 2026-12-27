@@ -31,6 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onOpenSettings = { [weak windows] in
             windows?.openSettings()
         }
+        model.onResetPopoverHeight = { [weak statusBar] in
+            statusBar?.applySavedPopoverHeight()
+        }
 
         model.start()
 
