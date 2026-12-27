@@ -1,0 +1,82 @@
+name: CI (macOS & Windows)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  macos:
+    name: Build & Test macOS (Universal)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & Swift version
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Run Swift unit tests
+        run: swift test
+
+      - name: Build Universal macOS .app / .dmg / .zip
+        run: ./scripts/build-app.sh --universal --package --version 1.0.0
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProbeBar-macOS-universal
+          path: |
+            dist/*.dmg
+            dist/*.zip
+
+  windows:
+    name: Build & Test Windows (x64 & arm64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Run Core unit tests
+        run: dotnet test windows/ProbeBar.Core.Tests/ProbeBar.Core.Tests.csproj -c Release
+
+      - name: Publish Windows x64 (self-contained single-file)
+        shell: pwsh
+        run: |
+          dotnet publish windows/ProbeBar.Windows/ProbeBar.Windows.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None -p:DebugSymbols=false `
+            -o dist/win-x64
+          Compress-Archive -Path dist/win-x64/ProbeBar.exe -DestinationPath dist/ProbeBar-1.0.0-Windows-x64.zip -Force
+
+      - name: Publish Windows arm64 (self-contained single-file)
+        shell: pwsh
+        run: |
+          dotnet publish windows/ProbeBar.Windows/ProbeBar.Windows.csproj `
+            -c Release -r win-arm64 --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None -p:DebugSymbols=false `
+            -o dist/win-arm64
+          Compress-Archive -Path dist/win-arm64/ProbeBar.exe -DestinationPath dist/ProbeBar-1.0.0-Windows-arm64.zip -Force
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProbeBar-Windows
+          path: |
+            dist/*.zip
+            dist/win-x64/ProbeBar.exe

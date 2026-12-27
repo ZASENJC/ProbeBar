@@ -1,0 +1,148 @@
+name: Release (macOS & Windows)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    name: Package macOS Universal
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Swift unit tests
+        run: swift test
+
+      - name: Build Universal macOS DMG & ZIP
+        run: ./scripts/build-app.sh --universal --package --version "${{ needs.prepare.outputs.version }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            dist/*.dmg
+            dist/*.zip
+
+  build-windows:
+    name: Package Windows x64 & arm64
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Run Core unit tests
+        run: dotnet test windows/ProbeBar.Core.Tests/ProbeBar.Core.Tests.csproj -c Release
+
+      - name: Publish Windows x64 & arm64
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.prepare.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path dist/release | Out-Null
+
+          dotnet publish windows/ProbeBar.Windows/ProbeBar.Windows.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:Version=$ver `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None -p:DebugSymbols=false `
+            -o dist/win-x64
+          Copy-Item dist/win-x64/ProbeBar.exe "dist/release/ProbeBar-$ver-Windows-x64.exe"
+          Compress-Archive -Path dist/win-x64/ProbeBar.exe -DestinationPath "dist/release/ProbeBar-$ver-Windows-x64.zip" -Force
+
+          dotnet publish windows/ProbeBar.Windows/ProbeBar.Windows.csproj `
+            -c Release -r win-arm64 --self-contained true `
+            -p:Version=$ver `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None -p:DebugSymbols=false `
+            -o dist/win-arm64
+          Compress-Archive -Path dist/win-arm64/ProbeBar.exe -DestinationPath "dist/release/ProbeBar-$ver-Windows-arm64.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/release/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VER: ${{ needs.prepare.outputs.version }}
+        run: |
+          cat > release-notes.md <<EOF
+          ## ProbeBar ${TAG}
+
+          Native **macOS** (Swift 6 + SwiftUI + AppKit + Liquid Glass) and **Windows** (.NET 8 + WPF + Windows 11 Mica/Acrylic) menu bar / system tray VPS monitor.
+
+          ### Downloads / 下载说明
+          - **macOS (Universal · Apple Silicon & Intel, macOS 14+)**: \`ProbeBar-${VER}-macOS-universal.dmg\` / \`.zip\`
+            > Note: Ad-hoc signed build. If macOS Gatekeeper blocks first launch, run \`xattr -dr com.apple.quarantine /Applications/ProbeBar.app\` or right-click → Open.
+          - **Windows 10/11 (x64, portable self-contained)**: \`ProbeBar-${VER}-Windows-x64.exe\` or \`ProbeBar-${VER}-Windows-x64.zip\` (no .NET runtime install needed)
+          - **Windows 11 (ARM64, portable self-contained)**: \`ProbeBar-${VER}-Windows-arm64.zip\`
+
+          ### Highlights
+          - First-class **CF-Server-Monitor** support (\`X-App-Password\`, Turnstile bypass, custom \`User-Agent\`, WebSocket + DO Hibernation ping & HTTP fallback, \`5m / 15m / 1h / 6h / 12h\` history, carrier RTTs & monthly quota), plus **Komari** & **monitor-probe**.
+          - Click-to-chart telemetry on both fleet overview tiles and expanded per-node cards.
+          - Resizable tray popover / flyout with remembered height and multi-display clamping.
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/* --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" artifacts/* \
+              --title "ProbeBar ${TAG}" \
+              --notes-file release-notes.md
+          fi

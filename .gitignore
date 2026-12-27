@@ -6,3 +6,7 @@ dist/
 *.xcworkspace
 .DS_Store
 DerivedData/
+windows/**/bin/
+windows/**/obj/
+*.user
+*.suo

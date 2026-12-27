@@ -5,7 +5,33 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="ProbeBar"
 BUNDLE_ID="me.probebar.app"
 VERSION="1.0.0"
+UNIVERSAL=false
+PACKAGE_DIST=false
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --universal)
+      UNIVERSAL=true
+      shift
+      ;;
+    --package)
+      PACKAGE_DIST=true
+      shift
+      ;;
+    --version)
+      VERSION="${2#v}"
+      shift 2
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      echo "Usage: $0 [--universal] [--package] [--version 1.0.0]" >&2
+      exit 1
+      ;;
+  esac
+done
+
 BUILD_DIR="$ROOT_DIR/build"
+DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
@@ -13,28 +39,53 @@ RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
 cd "$ROOT_DIR"
 
-echo "==> Building release binary (${APP_NAME})..."
-swift build -c release
+SDK_VER="$(xcrun --show-sdk-version 2>/dev/null || echo 15.0)"
 
-BIN_PATH="$(swift build -c release --show-bin-path)/${APP_NAME}"
+stamp_sdk_version() {
+  local bin="$1"
+  if lipo -archs "$bin" 2>/dev/null | grep -q ' '; then
+    local archs tmp_slices=()
+    archs="$(lipo -archs "$bin")"
+    for arch in $archs; do
+      local slice="${bin}.${arch}"
+      lipo "$bin" -thin "$arch" -output "$slice"
+      vtool -set-build-version macos 14.0 "$SDK_VER" -replace -output "$slice" "$slice"
+      tmp_slices+=("$slice")
+    done
+    lipo -create "${tmp_slices[@]}" -output "$bin"
+    rm -f "${tmp_slices[@]}"
+  else
+    vtool -set-build-version macos 14.0 "$SDK_VER" -replace -output "$bin" "$bin"
+  fi
+}
+
+if [[ "$UNIVERSAL" == "true" ]]; then
+  echo "==> Building universal release binary (arm64 + x86_64)..."
+  swift build -c release --arch arm64 --arch x86_64
+  BIN_PATH="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/${APP_NAME}"
+  ARCH_TAG="universal"
+else
+  echo "==> Building release binary (${APP_NAME})..."
+  swift build -c release
+  BIN_PATH="$(swift build -c release --show-bin-path)/${APP_NAME}"
+  ARCH_TAG="$(uname -m)"
+fi
+
 if [[ ! -x "$BIN_PATH" ]]; then
   echo "Error: release binary not found at $BIN_PATH" >&2
   exit 1
 fi
 
-echo "==> Assembling ${APP_BUNDLE}..."
+echo "==> Assembling ${APP_BUNDLE} (version ${VERSION}, SDK ${SDK_VER})..."
 rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/${APP_NAME}"
 strip -x "$MACOS_DIR/${APP_NAME}" 2>/dev/null || true
 
 # SwiftPM stamps LC_BUILD_VERSION.sdk with the package deployment target (14.0),
-# which makes macOS 26/27 run the binary in legacy compatibility mode without
-# Liquid Glass. Stamp the actual macOS SDK version so AppKit & SwiftUI enable
-# full native Liquid Glass chrome, floating glass sidebars, and glass controls.
-SDK_VER="$(xcrun --show-sdk-version 2>/dev/null || echo 27.2)"
-vtool -set-build-version macos 14.0 "$SDK_VER" -replace \
-  -output "$MACOS_DIR/${APP_NAME}" "$MACOS_DIR/${APP_NAME}"
+# which makes macOS 26+ run the binary in legacy compatibility mode without
+# Liquid Glass. Stamp the actual macOS SDK version on each architecture slice.
+stamp_sdk_version "$MACOS_DIR/${APP_NAME}"
 
 echo "==> Generating macOS AppIcon.icns..."
 ICONSET_DIR="$BUILD_DIR/AppIcon.iconset"
@@ -177,4 +228,29 @@ echo "==> Ad-hoc signing ${APP_BUNDLE}..."
 codesign --force --deep --sign - "$APP_BUNDLE"
 
 SIZE="$(du -sh "$APP_BUNDLE" | awk '{print $1}')"
-echo "==> Done: ${APP_BUNDLE} (${SIZE})"
+echo "==> Built: ${APP_BUNDLE} (${SIZE}, archs: $(lipo -archs "$MACOS_DIR/${APP_NAME}"))"
+
+if [[ "$PACKAGE_DIST" == "true" ]]; then
+  mkdir -p "$DIST_DIR"
+  ZIP_PATH="$DIST_DIR/${APP_NAME}-${VERSION}-macOS-${ARCH_TAG}.zip"
+  DMG_PATH="$DIST_DIR/${APP_NAME}-${VERSION}-macOS-${ARCH_TAG}.dmg"
+  DMG_STAGE="$BUILD_DIR/dmg-stage"
+
+  echo "==> Packaging ZIP: ${ZIP_PATH}"
+  rm -f "$ZIP_PATH"
+  ditto -c -k --keepParent "$APP_BUNDLE" "$ZIP_PATH"
+
+  echo "==> Packaging DMG: ${DMG_PATH}"
+  rm -rf "$DMG_STAGE" "$DMG_PATH"
+  mkdir -p "$DMG_STAGE"
+  cp -R "$APP_BUNDLE" "$DMG_STAGE/"
+  ln -s /Applications "$DMG_STAGE/Applications"
+  hdiutil create \
+    -volname "${APP_NAME} ${VERSION}" \
+    -srcfolder "$DMG_STAGE" \
+    -ov -format UDZO \
+    "$DMG_PATH" >/dev/null
+  rm -rf "$DMG_STAGE"
+
+  ls -lh "$ZIP_PATH" "$DMG_PATH"
+fi

@@ -550,6 +550,7 @@ private struct ProbeGlassGroup<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             GlassEffectContainer(spacing: 10) {
                 content()
@@ -557,6 +558,9 @@ private struct ProbeGlassGroup<Content: View>: View {
         } else {
             content()
         }
+        #else
+        content()
+        #endif
     }
 }
 
@@ -564,6 +568,7 @@ private extension View {
     @ViewBuilder
     func probeGlassSurface(cornerRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             self.glassEffect(.regular, in: shape)
         } else {
@@ -571,11 +576,17 @@ private extension View {
                 .background(shape.fill(.regularMaterial))
                 .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75))
         }
+        #else
+        self
+            .background(shape.fill(.regularMaterial))
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75))
+        #endif
     }
 
     @ViewBuilder
     func probeInteractiveGlassCard(cornerRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             self.glassEffect(.regular.interactive(), in: shape)
         } else {
@@ -583,10 +594,16 @@ private extension View {
                 .background(shape.fill(.regularMaterial))
                 .overlay(shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.75))
         }
+        #else
+        self
+            .background(shape.fill(.regularMaterial))
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.75))
+        #endif
     }
 
     @ViewBuilder
     func probeGlassCapsule(tint: Color?) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             if let tint {
                 self.glassEffect(.regular.tint(tint), in: Capsule())
@@ -598,23 +615,36 @@ private extension View {
                 .background(Capsule().fill(tint ?? Color.primary.opacity(0.06)))
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75))
         }
+        #else
+        self
+            .background(Capsule().fill(tint ?? Color.primary.opacity(0.06)))
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75))
+        #endif
     }
 
     @ViewBuilder
     func probeGlassButton() -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             self.buttonStyle(.glass)
         } else {
             self.buttonStyle(.bordered)
         }
+        #else
+        self.buttonStyle(.bordered)
+        #endif
     }
 
     @ViewBuilder
     func probeGlassProminentButton() -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             self.buttonStyle(.glassProminent)
         } else {
             self.buttonStyle(.borderedProminent)
         }
+        #else
+        self.buttonStyle(.borderedProminent)
+        #endif
     }
 }
