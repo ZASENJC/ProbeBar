@@ -222,13 +222,62 @@ final class ProbeBarCoreTests: XCTestCase {
     func testNetHistoryRetentionAndDownsampling() {
         var hist = NetHistoryBuffer()
         for i in 0..<250 as Range<UInt64> {
-            hist.push(NetFrame(timestampMs: i * 1000, nodes: ["a": (up: Double(i), down: Double(i * 2), online: true)]))
+            hist.push(NetFrame(
+                timestampMs: i * 1000,
+                nodes: ["a": NodeFrameSample(up: Double(i), down: Double(i * 2), cpu: 25.0, latencyMs: 30.0, lossPct: 1.5)]
+            ))
         }
         // Reject backwards timestamps
-        hist.push(NetFrame(timestampMs: 1000, nodes: ["a": (up: 9999, down: 9999, online: true)]))
+        hist.push(NetFrame(
+            timestampMs: 1000,
+            nodes: ["a": NodeFrameSample(up: 9999, down: 9999, cpu: 99)]
+        ))
         let series = hist.aggregateSeries(rangeSecs: 300, nowMs: 250_000, maxPoints: 100)
         XCTAssertLessThanOrEqual(series.count, 100)
         XCTAssertFalse(series.isEmpty)
+
+        let aggCPU = hist.aggregateCPUSeries(rangeSecs: 300, nowMs: 250_000, maxPoints: 100)
+        XCTAssertFalse(aggCPU.isEmpty)
+        XCTAssertEqual(aggCPU.last?.value ?? -1, 25.0, accuracy: 1e-6)
+
+        let nodeCPU = hist.nodeCPUSeries(uuid: "a", rangeSecs: 300, nowMs: 250_000, maxPoints: 100)
+        XCTAssertEqual(nodeCPU.last?.value ?? -1, 25.0, accuracy: 1e-6)
+    }
+
+    func testLatencyAndLossSeriesMergeHistoryAndLiveFrames() {
+        var hist = NetHistoryBuffer()
+        let baseMs: UInt64 = 1_780_000_000_000
+        // Historical ping points at minute 0 and minute 1 (two probes each)
+        let pingData = PingData(
+            points: [
+                PingPoint(timestampMs: baseMs, latencyMs: 20, taskId: 1, lossShare: 0.0),
+                PingPoint(timestampMs: baseMs + 1000, latencyMs: 40, taskId: 2, lossShare: 0.1),
+                PingPoint(timestampMs: baseMs + 60_000, latencyMs: 50, taskId: 1, lossShare: 0.0),
+                PingPoint(timestampMs: baseMs + 60_000, latencyMs: -1, taskId: 2, lossShare: 1.0),
+            ],
+            summary: PingSummary(latencyMs: 50, lossShare: 0.275)
+        )
+        // Newer live frame at minute 2
+        hist.push(NetFrame(
+            timestampMs: baseMs + 120_000,
+            nodes: ["n1": NodeFrameSample(up: 0, down: 0, cpu: 10, latencyMs: 60, lossPct: 2.0)]
+        ))
+
+        let latSeries = hist.nodeLatencySeries(uuid: "n1", rangeSecs: 600, pingData: pingData, nowMs: baseMs + 130_000)
+        XCTAssertEqual(latSeries.count, 3)
+        XCTAssertEqual(latSeries[0].value, 30.0, accuracy: 1e-6)
+        XCTAssertEqual(latSeries[1].value, 50.0, accuracy: 1e-6)
+        XCTAssertEqual(latSeries[2].value, 60.0, accuracy: 1e-6)
+
+        let lossSeries = hist.nodeLossSeries(uuid: "n1", rangeSecs: 600, pingData: pingData, nowMs: baseMs + 130_000)
+        XCTAssertEqual(lossSeries.count, 3)
+        XCTAssertEqual(lossSeries[0].value, 5.0, accuracy: 1e-6)
+        XCTAssertEqual(lossSeries[1].value, 50.0, accuracy: 1e-6)
+        XCTAssertEqual(lossSeries[2].value, 2.0, accuracy: 1e-6)
+
+        let aggLat = hist.aggregateLatencySeries(rangeSecs: 600, pingRecords: ["n1": pingData], nowMs: baseMs + 130_000)
+        XCTAssertEqual(aggLat.count, 3)
+        XCTAssertEqual(aggLat.last?.value ?? -1, 60.0, accuracy: 1e-6)
     }
 
     func testSettingsStoreRoundTrip() throws {
@@ -281,9 +330,14 @@ final class ProbeBarCoreTests: XCTestCase {
         let store = SettingsStore(fileURL: tmp)
         var s1 = AppSettings.default
         s1.popoverHeight = 725.4
+        s1.aggregateChartMetric = .cpu
+        s1.nodeChartMetrics = ["cf:n1": .latency, "cf:n2": .loss]
         try store.save(s1)
         let s2 = store.load()
         XCTAssertEqual(s2.popoverHeight, 725)
+        XCTAssertEqual(s2.aggregateChartMetric, .cpu)
+        XCTAssertEqual(s2.nodeChartMetrics["cf:n1"], .latency)
+        XCTAssertEqual(s2.nodeChartMetrics["cf:n2"], .loss)
         XCTAssertFalse(s1.sanitized().connectionDiffers(from: s2))
     }
 }

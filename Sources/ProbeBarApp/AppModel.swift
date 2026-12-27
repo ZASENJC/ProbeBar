@@ -182,6 +182,25 @@ final class AppModel {
         try? store.save(settings.sanitized())
     }
 
+    func setAggregateChartMetric(_ metric: ChartMetric) {
+        guard settings.aggregateChartMetric != metric else { return }
+        settings.aggregateChartMetric = metric
+        try? store.save(settings.sanitized())
+    }
+
+    func nodeChartMetric(for uuid: String) -> ChartMetric {
+        settings.nodeChartMetrics[uuid] ?? .rate
+    }
+
+    func setNodeChartMetric(for uuid: String, metric: ChartMetric) {
+        if metric == .rate {
+            settings.nodeChartMetrics.removeValue(forKey: uuid)
+        } else {
+            settings.nodeChartMetrics[uuid] = metric
+        }
+        try? store.save(settings.sanitized())
+    }
+
     func setSort(_ key: NodeSortKey) {
         if sortKey == key {
             sortAscending.toggle()
@@ -402,6 +421,34 @@ final class AppModel {
 
     func nodeChartSeries(uuid: String) -> [NetPoint] {
         history.nodeSeries(uuid: uuid, rangeSecs: settings.chartRange.rawValue)
+    }
+
+    var aggregateScalarSeries: [ScalarPoint] {
+        let range = settings.chartRange.rawValue
+        switch settings.aggregateChartMetric {
+        case .rate:
+            return []
+        case .cpu:
+            return history.aggregateCPUSeries(rangeSecs: range)
+        case .latency:
+            return history.aggregateLatencySeries(rangeSecs: range, pingRecords: pingRecords)
+        case .loss:
+            return history.aggregateLossSeries(rangeSecs: range, pingRecords: pingRecords)
+        }
+    }
+
+    func nodeScalarSeries(uuid: String, metric: ChartMetric) -> [ScalarPoint] {
+        let range = settings.chartRange.rawValue
+        switch metric {
+        case .rate:
+            return []
+        case .cpu:
+            return history.nodeCPUSeries(uuid: uuid, rangeSecs: range)
+        case .latency:
+            return history.nodeLatencySeries(uuid: uuid, rangeSecs: range, pingData: pingRecords[uuid])
+        case .loss:
+            return history.nodeLossSeries(uuid: uuid, rangeSecs: range, pingData: pingRecords[uuid])
+        }
     }
 
     var sharedChartMaxRate: Double {

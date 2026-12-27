@@ -7,9 +7,12 @@ struct NodeRowView: View {
     let cpuWarn: Double
     let memWarn: Double
     let isExpanded: Bool
-    let nodeSeries: [NetPoint]
+    let chartMetric: ChartMetric
+    let nodeRateSeries: [NetPoint]
+    let nodeScalarSeries: [ScalarPoint]
     let sharedChartMaxY: Double
     let pingData: PingData?
+    let onSelectChartMetric: (ChartMetric) -> Void
     let onToggle: () -> Void
 
     var body: some View {
@@ -206,12 +209,24 @@ struct NodeRowView: View {
                     PingQualityBar(pingData: ping)
                 }
 
-                // Compact per-node traffic chart
-                if nodeSeries.count >= 2 {
-                    TrafficChartView(
-                        points: nodeSeries,
-                        maxY: sharedChartMaxY,
-                        height: 46,
+                // Per-node live telemetry chart with independent metric switcher
+                VStack(spacing: 4) {
+                    HStack(spacing: 6) {
+                        ChartMetricSwitcher(selection: chartMetric, onSelect: onSelectChartMetric)
+                        Spacer(minLength: 4)
+                        Text(nodeChartReadout)
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    MetricChartView(
+                        metric: chartMetric,
+                        ratePoints: nodeRateSeries,
+                        scalarPoints: nodeScalarSeries,
+                        maxRateY: sharedChartMaxY,
+                        cpuWarnPct: cpuWarn,
+                        height: 50,
                         compact: true
                     )
                 }
@@ -231,6 +246,19 @@ struct NodeRowView: View {
                     InfoCell(label: "累计流量", value: "↑\(ProbeFormat.bytes(node.totalUp))  ↓\(ProbeFormat.bytes(node.totalDown))")
                 }
             }
+        }
+    }
+
+    private var nodeChartReadout: String {
+        switch chartMetric {
+        case .rate:
+            return "↑\(ProbeFormat.menuBarRate(node.netUp))  ↓\(ProbeFormat.menuBarRate(node.netDown))"
+        case .latency:
+            return node.latencyMs.map { "\(Int($0.rounded())) ms" } ?? "—"
+        case .loss:
+            return node.lossShare.map { String(format: "%.1f%%", $0 * 100.0) } ?? "—"
+        case .cpu:
+            return String(format: "%.1f%%", node.cpuUsage)
         }
     }
 }

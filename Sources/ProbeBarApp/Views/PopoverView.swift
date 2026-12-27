@@ -170,19 +170,15 @@ struct PopoverView: View {
                 )
             }
 
-            VStack(spacing: 4) {
-                HStack {
-                    HStack(spacing: 8) {
-                        Label("上行", systemImage: "circle.fill")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.green)
-                        Label("下行", systemImage: "circle.fill")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(Color.accentColor)
+            VStack(spacing: 5) {
+                HStack(spacing: 6) {
+                    ChartMetricSwitcher(selection: model.settings.aggregateChartMetric) { metric in
+                        model.setAggregateChartMetric(metric)
                     }
-                    .labelStyle(TinyDotLabelStyle())
 
-                    Spacer()
+                    aggregateChartLegend(agg)
+
+                    Spacer(minLength: 4)
 
                     HStack(spacing: 2) {
                         ForEach(ChartRange.allCases) { range in
@@ -202,9 +198,12 @@ struct PopoverView: View {
                     }
                 }
 
-                TrafficChartView(
-                    points: model.aggregateChartSeries,
-                    maxY: model.sharedChartMaxRate,
+                MetricChartView(
+                    metric: model.settings.aggregateChartMetric,
+                    ratePoints: model.aggregateChartSeries,
+                    scalarPoints: model.aggregateScalarSeries,
+                    maxRateY: model.sharedChartMaxRate,
+                    cpuWarnPct: model.settings.cpuWarnPct,
                     height: 76
                 )
             }
@@ -217,6 +216,37 @@ struct PopoverView: View {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75)
             )
+        }
+    }
+
+    @ViewBuilder
+    private func aggregateChartLegend(_ agg: FleetAggregate) -> some View {
+        switch model.settings.aggregateChartMetric {
+        case .rate:
+            HStack(spacing: 6) {
+                Label("上行", systemImage: "circle.fill")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.green)
+                Label("下行", systemImage: "circle.fill")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Color.accentColor)
+            }
+            .labelStyle(TinyDotLabelStyle())
+        case .latency:
+            Text(agg.avgLatencyMs.map { "均值 \(Int($0.rounded())) ms" } ?? "无延迟数据")
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        case .loss:
+            Text(agg.avgLossPct.map { String(format: "均值 %.1f%%", $0) } ?? "无丢包数据")
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        case .cpu:
+            Text(String(format: "均值 %.1f%%", agg.cpu))
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
     }
 
@@ -366,15 +396,21 @@ struct PopoverView: View {
                 ScrollView {
                     LazyVStack(spacing: 6) {
                         ForEach(nodes) { node in
+                            let nodeMetric = model.nodeChartMetric(for: node.uuid)
                             NodeRowView(
                                 node: node,
                                 badgeMode: model.effectiveBadge,
                                 cpuWarn: model.settings.cpuWarnPct,
                                 memWarn: model.settings.memWarnPct,
                                 isExpanded: model.expandedNodeIDs.contains(node.uuid),
-                                nodeSeries: model.nodeChartSeries(uuid: node.uuid),
+                                chartMetric: nodeMetric,
+                                nodeRateSeries: model.nodeChartSeries(uuid: node.uuid),
+                                nodeScalarSeries: model.nodeScalarSeries(uuid: node.uuid, metric: nodeMetric),
                                 sharedChartMaxY: model.sharedChartMaxRate,
                                 pingData: model.pingRecords[node.uuid],
+                                onSelectChartMetric: { metric in
+                                    model.setNodeChartMetric(for: node.uuid, metric: metric)
+                                },
                                 onToggle: {
                                     withAnimation(.snappy(duration: 0.2)) {
                                         model.toggleNodeExpanded(node.uuid)

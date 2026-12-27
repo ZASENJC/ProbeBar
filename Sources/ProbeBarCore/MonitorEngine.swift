@@ -123,13 +123,17 @@ public actor MonitorEngine {
             }
         }
         snapshot = snap
-        var frameNodes: [String: (up: Double, down: Double, online: Bool)] = [:]
+        var frameNodes: [String: NodeFrameSample] = [:]
         frameNodes.reserveCapacity(snap.nodes.count)
         for n in snap.nodes {
-            frameNodes[n.uuid] = (
+            frameNodes[n.uuid] = NodeFrameSample(
                 up: n.hasMetrics ? n.netUp : 0,
                 down: n.hasMetrics ? n.netDown : 0,
-                online: n.online
+                cpu: n.hasMetrics ? n.cpuUsage : 0,
+                latencyMs: n.latencyMs,
+                lossPct: n.lossShare.map { $0 * 100.0 },
+                online: n.online,
+                hasMetrics: n.hasMetrics
             )
         }
         history.push(NetFrame(timestampMs: snap.lastUpdateMs, nodes: frameNodes))
