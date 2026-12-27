@@ -1,29 +1,76 @@
+<div align="center">
+
+<img src="docs/assets/icon.png" width="88" height="88" alt="ProbeBar App Icon" />
+
 # ProbeBar
 
-纯原生 macOS（Swift 6 + SwiftUI + AppKit + Swift Charts）状态栏 VPS 监控客户端。无 WebView，轻量常驻，点击顶部状态栏图标呼出原生 `NSPopover` 面板快速查看服务器实时状态。
+**A pure native macOS menu bar VPS monitor — fast, lightweight, and zero WebView.**
 
-## 支持探针后端
+[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?style=flat-square&logo=apple&logoColor=white)](https://github.com/ZASENJC/ProbeBar)
+[![Swift 6](https://img.shields.io/badge/Swift-6-F05138?style=flat-square&logo=swift&logoColor=white)](https://swift.org)
+[![UI: SwiftUI + Liquid Glass](https://img.shields.io/badge/UI-SwiftUI%20%2B%20Liquid%20Glass-0A84FF?style=flat-square)](https://github.com/ZASENJC/ProbeBar)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
 
-* **CF-Server-Monitor**（主推，原生完整适配）：支持公开/私有站点（`X-App-Password`）、Turnstile 自动绕过、自定义 `User-Agent`、WebSocket `/api/ws` 实时推送 + DO Hibernation 心跳保活（无 DO 自动回退 HTTP 轮询）、`latestReportUpdates` 合并、月流量配额及 1 小时三网/自定义节点延迟与丢包历史。
-* **Komari**（`komari-monitor/komari`）：支持公开 WebSocket 实时拉取与 API Key 认证 HTTP 轮询、Ping 历史。
-* **极简探针**（`monitor-probe/monitor`）：支持公开页 WebSocket 实时推送 / HTTP 轮询与 Ping 历史。
-* **自动检测**：填入面板地址即可自动识别上述三种探针后端。
+**English** · [简体中文](README.zh-CN.md)
 
-## 主要特性
+<br />
 
-* **原生菜单栏**：矢量 Template 图标（自动适配浅/深色壁纸）+ 可选双行等宽实时总速率（`↑` / `↓`），左键呼出原生 `NSPopover`，右键打开原生菜单。
-* **Dock 图标智能隐藏**：`LSUIElement = true` 启动零闪烁；仅在打开设置窗口时显示 Dock 图标，关闭设置后自动切回 `.accessory` 隐藏 Dock 图标。
-* **原生 SwiftUI 面板**：
-  * `Swift Charts` 汇总与单机实时流量曲线（共享纵轴，支持 5m / 15m / 1h / 6h 切换）
-  * 搜索、分组筛选（自动识别国家/地区码）、标签筛选、多维度升降序排序、置顶防自动收起
-  * 展开查看 CPU / 内存 / 硬盘 / 流量额度进度条、实时与累计流量、TCP/UDP、运行时间、到期剩余、三网实时延迟及最近 1 小时 12 格网络质量色块
-* **本地安全存储**：配置保存于 `~/Library/Application Support/ProbeBar/settings.json`（权限 `0600`），开机自启使用原生 `SMAppService`。
+<img src="docs/assets/preview-popover.png" width="840" alt="ProbeBar Menu Bar Popover — Dark & Light Mode" />
 
-## 构建与测试
+</div>
+
+---
+
+## Why ProbeBar?
+
+Built from scratch with **Swift 6**, **SwiftUI**, **AppKit**, and **Swift Charts** — no Electron, no WebView, and zero third-party packages (~1.5 MB `.app` bundle). Click the menu bar icon anytime to glance at live fleet metrics, per-node charts, and carrier latency without opening a browser tab.
+
+## Highlights
+
+- **Native Menu Bar Experience** — Monochrome Template icon that adapts automatically to light and dark wallpapers, paired with optional compact 2-line monospaced bandwidth rates (`↑` / `↓`). Left-click opens a native `NSPopover`; right-click opens a native menu.
+- **Zero Dock Clutter** — Runs silently as a menu bar utility (`LSUIElement`). The Dock icon only appears while the Settings window is open and hides again automatically when closed.
+- **Click-to-Chart Telemetry** — Click any overview KPI tile (**Rate**, **CPU**, **Latency**, **Packet Loss**) or any metric inside an expanded server card to plot it immediately with `Swift Charts`. Independent **`5m / 15m / 1h / 6h / 12h`** history ranges for both the fleet overview and each server.
+- **Resizable & Remembered Height** — Drag the bottom handle to resize the popover freely. Height is remembered automatically and clamped safely across displays (double-click the handle to reset).
+- **Rich Node Details** — Search, country/region group filters, tag filters, multi-field sorting, pin-to-stay-open, CPU/Memory/Disk/Quota bars, carrier RTT badges, 1-hour network quality bar, uptime & expiry countdowns, and native macOS alert notifications.
+- **Local-First & Private** — All credentials stay on your Mac in `~/Library/Application Support/ProbeBar/settings.json` (`0600` permissions), with native `SMAppService` Launch at Login.
+
+## Supported Backends
+
+Just paste your dashboard URL — ProbeBar auto-detects the backend type.
+
+| Backend | Auth | Realtime & Fallback | History & Extras |
+| :--- | :--- | :--- | :--- |
+| [**CF-Server-Monitor**](https://github.com/huilang-me/CF-Server-Monitor) *(Recommended)* | Public / `X-App-Password` (Turnstile bypass) / Custom `User-Agent` | WebSocket (`/api/ws`) + DO Hibernation ping, auto HTTP fallback | Real `5m`–`12h` history (`/api/history/all`), carrier RTTs, monthly quota |
+| [**Komari**](https://github.com/komari-monitor/komari) | Public / API Key | WebSocket & HTTP polling | Ping history, load & traffic stats |
+| [**monitor-probe**](https://github.com/monitor-probe/monitor) | Public | WebSocket & HTTP polling | Ping history & node telemetry |
+
+## Native Liquid Glass Settings
+
+Designed with native macOS `NavigationSplitView`, floating glass sidebar, and native Liquid Glass chrome on macOS 26+ (clean translucent materials on macOS 14–15).
+
+<div align="center">
+  <img src="docs/assets/preview-settings.png" width="760" alt="ProbeBar Native Liquid Glass Settings" />
+</div>
+
+> **Tip for CF-Server-Monitor private sites:** Set an **App Password** (`X-App-Password`) in your CF-Server-Monitor dashboard and enter it in **Settings → Connection** — ProbeBar bypasses Cloudflare Turnstile cleanly without browser cookies.
+
+## Build & Install
+
+Requires **macOS 14+** and **Xcode (Swift 6)**.
+
+```bash
+git clone https://github.com/ZASENJC/ProbeBar.git
+cd ProbeBar
+./scripts/build-app.sh
+cp -R build/ProbeBar.app /Applications/ && open /Applications/ProbeBar.app
+```
+
+To run the unit test suite:
 
 ```bash
 swift test
-./scripts/build-app.sh
 ```
 
-打包产物位于 `build/ProbeBar.app`。
+## License
+
+Released under the [MIT License](LICENSE).
