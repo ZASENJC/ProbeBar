@@ -300,13 +300,13 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     // MARK: - Native Vector Template Icon & Two-Line Rate Text
 
     private static func renderStatusIcon(state: TrayIconState) -> NSImage {
-        let size = NSSize(width: 18, height: 18)
+        let size = NSSize(width: 16, height: 16)
         let image = NSImage(size: size, flipped: false) { rect in
             NSColor.labelColor.set()
             let center = NSPoint(x: rect.midX, y: rect.midY)
-            let radius: CGFloat = 6.2
+            let radius: CGFloat = 5.0
 
-            // Outer ring
+            // Outer ring (~11.35pt optical diameter, matching native macOS menu bar icons)
             let ring = NSBezierPath(
                 ovalIn: NSRect(
                     x: center.x - radius,
@@ -315,21 +315,21 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                     height: radius * 2
                 )
             )
-            ring.lineWidth = 1.65
+            ring.lineWidth = 1.35
 
             if state.severity == .down || (state.severity == .err && !state.hasOfflineBadge) {
                 ring.stroke()
                 // Diagonal slash for offline / unreachable
                 let slash = NSBezierPath()
-                slash.move(to: NSPoint(x: 3.5, y: 3.5))
-                slash.line(to: NSPoint(x: 14.5, y: 14.5))
-                slash.lineWidth = 1.75
+                slash.move(to: NSPoint(x: 3.4, y: 3.4))
+                slash.line(to: NSPoint(x: 12.6, y: 12.6))
+                slash.lineWidth = 1.4
                 slash.lineCapStyle = .round
                 slash.stroke()
             } else {
                 ring.stroke()
                 // Inner pulse dot
-                let dotR: CGFloat = 2.1
+                let dotR: CGFloat = 1.65
                 let core = NSBezierPath(
                     ovalIn: NSRect(
                         x: center.x - dotR,
@@ -342,11 +342,11 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
                 // Warning / partial-offline corner indicator
                 if state.severity == .warn || state.severity == .err || state.hasOfflineBadge {
-                    let badgeR: CGFloat = 2.4
+                    let badgeR: CGFloat = 1.75
                     let badge = NSBezierPath(
                         ovalIn: NSRect(
-                            x: rect.maxX - badgeR * 2 - 0.5,
-                            y: rect.maxY - badgeR * 2 - 0.5,
+                            x: rect.maxX - badgeR * 2 - 0.8,
+                            y: rect.maxY - badgeR * 2 - 0.8,
                             width: badgeR * 2,
                             height: badgeR * 2
                         )
@@ -361,17 +361,17 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     private static func buildTwoLineRateTitle(up: Double, down: Double) -> NSAttributedString {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 9.0, weight: .medium)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 8.0, weight: .medium)
         let style = NSMutableParagraphStyle()
-        style.minimumLineHeight = 9.5
-        style.maximumLineHeight = 9.5
-        style.lineSpacing = 0.5
-        style.tabStops = [NSTextTab(textAlignment: .right, location: 54.0, options: [:])]
+        style.minimumLineHeight = 8.2
+        style.maximumLineHeight = 8.2
+        style.lineSpacing = 0.0
+        style.tabStops = [NSTextTab(textAlignment: .right, location: 48.0, options: [:])]
 
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .paragraphStyle: style,
-            .baselineOffset: -3.5,
+            .baselineOffset: -3.25,
         ]
         let text = "↑\t\(ProbeFormat.menuBarRate(up))\n↓\t\(ProbeFormat.menuBarRate(down))"
         return NSAttributedString(string: text, attributes: attrs)
