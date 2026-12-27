@@ -8,11 +8,13 @@ struct NodeRowView: View {
     let memWarn: Double
     let isExpanded: Bool
     let chartMetric: ChartMetric
+    let chartRange: ChartRange
     let nodeRateSeries: [NetPoint]
     let nodeScalarSeries: [ScalarPoint]
-    let sharedChartMaxY: Double
+    let maxRateY: Double
     let pingData: PingData?
     let onSelectChartMetric: (ChartMetric) -> Void
+    let onSelectChartRange: (ChartRange) -> Void
     let onToggle: () -> Void
 
     @State private var isHeaderHovering = false
@@ -140,24 +142,43 @@ struct NodeRowView: View {
     private var expandedBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             if node.online && node.hasMetrics {
-                // Resource bars
-                VStack(spacing: 5) {
-                    MetricBarRow(
-                        label: "CPU",
-                        valueText: String(format: "%.1f%%", node.cpuUsage),
-                        ratio: node.cpuUsage / 100.0,
-                        tint: node.cpuUsage >= cpuWarn ? .orange : .accentColor,
-                        detail: node.loadAvg.isEmpty ? nil : "负载 \(node.loadAvg)"
-                    )
+                // Resource bars — clicking CPU selects CPU chart
+                VStack(spacing: 4) {
+                    Button {
+                        onSelectChartMetric(.cpu)
+                    } label: {
+                        MetricBarRow(
+                            label: "CPU",
+                            valueText: String(format: "%.1f%%", node.cpuUsage),
+                            ratio: node.cpuUsage / 100.0,
+                            tint: node.cpuUsage >= cpuWarn ? .orange : .purple,
+                            detail: node.loadAvg.isEmpty ? "点击查看 CPU 曲线" : "负载 \(node.loadAvg)（点击查看 CPU 曲线）"
+                        )
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(chartMetric == .cpu ? Color.purple.opacity(0.13) : Color.clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(chartMetric == .cpu ? Color.purple.opacity(0.38) : Color.clear, lineWidth: 0.8)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
                     MetricBarRow(
                         label: "内存",
                         valueText: node.ramTotal > 0 ? String(format: "%.0f%%", node.memPct) : "—",
                         ratio: node.memPct / 100.0,
-                        tint: node.memPct >= memWarn ? .orange : .purple,
+                        tint: node.memPct >= memWarn ? .orange : .accentColor,
                         detail: node.ramTotal > 0
                             ? "\(ProbeFormat.bytes(node.ramUsed)) / \(ProbeFormat.bytes(node.ramTotal))"
                             : nil
                     )
+                    .padding(.horizontal, 5)
+
                     MetricBarRow(
                         label: "磁盘",
                         valueText: node.diskTotal > 0 ? String(format: "%.0f%%", node.diskPct) : "—",
@@ -167,6 +188,8 @@ struct NodeRowView: View {
                             ? "\(ProbeFormat.bytes(node.diskUsed)) / \(ProbeFormat.bytes(node.diskTotal))"
                             : nil
                     )
+                    .padding(.horizontal, 5)
+
                     if node.trafficLimit > 0 {
                         MetricBarRow(
                             label: node.trafficPeriod.isEmpty ? "流量" : "\(node.trafficPeriod)流量",
@@ -175,38 +198,66 @@ struct NodeRowView: View {
                             tint: node.trafficPct >= 90 ? .red : (node.trafficPct >= 75 ? .orange : .indigo),
                             detail: "\(ProbeFormat.bytes(node.trafficUsed)) / \(ProbeFormat.bytes(node.trafficLimit))"
                         )
+                        .padding(.horizontal, 5)
                     }
                 }
 
-                // Live + cumulative network & system specs (non-lazy 2-column layout)
+                // Interactive metric elements: click Rate / Latency / Loss directly to drive chart
+                HStack(spacing: 5) {
+                    NodeMetricTrigger(
+                        label: "实时速率",
+                        value: "↑\(ProbeFormat.menuBarRate(node.netUp)) ↓\(ProbeFormat.menuBarRate(node.netDown))",
+                        tint: .accentColor,
+                        selected: chartMetric == .rate
+                    ) {
+                        onSelectChartMetric(.rate)
+                    }
+
+                    NodeMetricTrigger(
+                        label: "延迟",
+                        value: node.latencyMs.map { "\(Int($0.rounded())) ms" } ?? "—",
+                        tint: .cyan,
+                        selected: chartMetric == .latency
+                    ) {
+                        onSelectChartMetric(.latency)
+                    }
+
+                    NodeMetricTrigger(
+                        label: "丢包",
+                        value: node.lossShare.map { String(format: "%.1f%%", $0 * 100.0) } ?? "—",
+                        tint: (node.lossShare ?? 0) >= 0.05 ? .red : .orange,
+                        selected: chartMetric == .loss
+                    ) {
+                        onSelectChartMetric(.loss)
+                    }
+                }
+
+                // Cumulative network & system specs (non-lazy 2-column layout)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .top, spacing: 8) {
-                        InfoCell(label: "实时速率", value: "↑\(ProbeFormat.rate(node.netUp))  ↓\(ProbeFormat.rate(node.netDown))")
-                            .frame(maxWidth: .infinity, alignment: .leading)
                         InfoCell(label: "累计流量", value: "↑\(ProbeFormat.bytes(node.totalUp))  ↓\(ProbeFormat.bytes(node.totalDown))")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        InfoCell(label: "运行时间", value: ProbeFormat.uptime(node.uptimeSecs))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     HStack(alignment: .top, spacing: 8) {
-                        InfoCell(label: "运行时间", value: ProbeFormat.uptime(node.uptimeSecs))
-                            .frame(maxWidth: .infinity, alignment: .leading)
                         InfoCell(label: "连接数", value: "TCP \(node.tcp) · UDP \(node.udp)")
                             .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    if !node.os.isEmpty || node.expiredAt != nil {
-                        HStack(alignment: .top, spacing: 8) {
-                            if !node.os.isEmpty {
-                                InfoCell(label: "系统", value: node.arch.isEmpty ? node.os : "\(node.os) (\(node.arch))")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            if let exp = node.expiredAt {
-                                InfoCell(label: "到期", value: "\(exp) (\(ProbeFormat.expiryBadge(expiredAt: exp)))")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
+                        if let exp = node.expiredAt {
+                            InfoCell(label: "到期", value: "\(exp) (\(ProbeFormat.expiryBadge(expiredAt: exp)))")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else if !node.os.isEmpty {
+                            InfoCell(label: "系统", value: node.arch.isEmpty ? node.os : "\(node.os) (\(node.arch))")
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
+                    if node.expiredAt != nil && !node.os.isEmpty {
+                        InfoCell(label: "系统", value: node.arch.isEmpty ? node.os : "\(node.os) (\(node.arch))")
+                    }
                 }
+                .padding(.horizontal, 2)
 
-                // Per-carrier live RTT pills (CF-Server-Monitor signature feature)
+                // Per-carrier live RTT pills — clicking any pill selects Latency chart
                 if !node.probes.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 5) {
@@ -217,7 +268,13 @@ struct NodeRowView: View {
                                     let lossNote = (probe.lossPct ?? 0) > 0 ? String(format: " %.0f%%", probe.lossPct ?? 0) : ""
                                     return ("\(probe.label) \(Int(ms.rounded()))ms\(lossNote)", c)
                                 }()
-                                BadgePill(text: text, tint: tint, monospaced: true)
+                                Button {
+                                    onSelectChartMetric(.latency)
+                                } label: {
+                                    BadgePill(text: text, tint: tint, monospaced: true)
+                                }
+                                .buttonStyle(.plain)
+                                .help("点击查看延迟曲线")
                             }
                         }
                     }
@@ -225,27 +282,36 @@ struct NodeRowView: View {
 
                 // 1-hour network quality bar (12 buckets x 5 min)
                 if let ping = pingData, !ping.points.isEmpty {
-                    PingQualityBar(pingData: ping)
+                    PingQualityBar(
+                        pingData: ping,
+                        onSelectLatency: { onSelectChartMetric(.latency) },
+                        onSelectLoss: { onSelectChartMetric(.loss) }
+                    )
                 }
 
-                // Per-node live telemetry chart with independent metric switcher
+                // Per-node chart driven by clicking elements above + independent 5m/15m/1h/6h/12h range
                 VStack(spacing: 4) {
                     HStack(spacing: 6) {
-                        ChartMetricSwitcher(selection: chartMetric, onSelect: onSelectChartMetric)
+                        HStack(spacing: 3.5) {
+                            Image(systemName: chartMetric.symbolName)
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(metricTint(chartMetric))
+                            Text(chartMetric.fullLabel)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
                         Spacer(minLength: 4)
-                        Text(nodeChartReadout)
-                            .font(.system(size: 10).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        ChartRangePicker(selection: chartRange, onSelect: onSelectChartRange)
                     }
 
                     MetricChartView(
                         metric: chartMetric,
+                        range: chartRange,
                         ratePoints: nodeRateSeries,
                         scalarPoints: nodeScalarSeries,
-                        maxRateY: sharedChartMaxY,
+                        maxRateY: maxRateY,
                         cpuWarnPct: cpuWarn,
-                        height: 50,
+                        height: 62,
                         compact: true
                     )
                 }
@@ -268,17 +334,61 @@ struct NodeRowView: View {
         }
     }
 
-    private var nodeChartReadout: String {
-        switch chartMetric {
-        case .rate:
-            return "↑\(ProbeFormat.menuBarRate(node.netUp))  ↓\(ProbeFormat.menuBarRate(node.netDown))"
-        case .latency:
-            return node.latencyMs.map { "\(Int($0.rounded())) ms" } ?? "—"
-        case .loss:
-            return node.lossShare.map { String(format: "%.1f%%", $0 * 100.0) } ?? "—"
-        case .cpu:
-            return String(format: "%.1f%%", node.cpuUsage)
+    private func metricTint(_ metric: ChartMetric) -> Color {
+        switch metric {
+        case .rate: .accentColor
+        case .latency: .cyan
+        case .loss: .orange
+        case .cpu: .purple
         }
+    }
+}
+
+private struct NodeMetricTrigger: View {
+    let label: String
+    let value: String
+    let tint: Color
+    let selected: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 3) {
+                    Text(label)
+                        .font(.system(size: 9.5, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? tint : .secondary)
+                    Spacer(minLength: 0)
+                    if selected {
+                        Circle()
+                            .fill(tint)
+                            .frame(width: 4, height: 4)
+                    }
+                }
+                Text(value)
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .foregroundStyle(selected ? .primary : .secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 4.5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(selected ? tint.opacity(0.13) : Color.primary.opacity(isHovering ? 0.06 : 0.03))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(selected ? tint.opacity(0.4) : Color.primary.opacity(0.05), lineWidth: 0.75)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help("点击在下方图表显示「\(label)」")
     }
 }
 
@@ -357,6 +467,8 @@ private struct InfoCell: View {
 
 private struct PingQualityBar: View {
     let pingData: PingData
+    let onSelectLatency: () -> Void
+    let onSelectLoss: () -> Void
 
     private struct Bucket: Identifiable {
         let id: Int
@@ -405,14 +517,26 @@ private struct PingQualityBar: View {
 
             HStack(spacing: 4) {
                 if let lat = pingData.summary.latencyMs {
-                    Text("\(Int(lat.rounded()))ms")
-                        .font(.system(size: 10, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    Button {
+                        onSelectLatency()
+                    } label: {
+                        Text("\(Int(lat.rounded()))ms")
+                            .font(.system(size: 10, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("点击查看延迟曲线")
                 }
                 if let loss = pingData.summary.lossShare {
-                    Text(String(format: "%.1f%%", loss * 100))
-                        .font(.system(size: 10).monospacedDigit())
-                        .foregroundStyle(loss == 0 ? .secondary : (loss <= 0.05 ? Color.orange : Color.red))
+                    Button {
+                        onSelectLoss()
+                    } label: {
+                        Text(String(format: "%.1f%%", loss * 100))
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(loss == 0 ? .secondary : (loss <= 0.05 ? Color.orange : Color.red))
+                    }
+                    .buttonStyle(.plain)
+                    .help("点击查看丢包曲线")
                 }
             }
             .frame(minWidth: 52, alignment: .trailing)

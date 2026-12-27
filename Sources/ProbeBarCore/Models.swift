@@ -81,6 +81,7 @@ public enum ChartRange: Int, Codable, CaseIterable, Sendable, Identifiable {
     case fifteenMinutes = 900
     case oneHour = 3600
     case sixHours = 21_600
+    case twelveHours = 43_200
 
     public var id: Int { rawValue }
 
@@ -90,6 +91,7 @@ public enum ChartRange: Int, Codable, CaseIterable, Sendable, Identifiable {
         case .fifteenMinutes: "15m"
         case .oneHour: "1h"
         case .sixHours: "6h"
+        case .twelveHours: "12h"
         }
     }
 
@@ -99,6 +101,27 @@ public enum ChartRange: Int, Codable, CaseIterable, Sendable, Identifiable {
         case .fifteenMinutes: "15 分钟"
         case .oneHour: "1 小时"
         case .sixHours: "6 小时"
+        case .twelveHours: "12 小时"
+        }
+    }
+
+    /// Whitelisted `hours` query value for CF-Server-Monitor `/api/history/all`.
+    public var cfsmHoursParam: String {
+        switch self {
+        case .fiveMinutes: "0.167"
+        case .fifteenMinutes: "0.5"
+        case .oneHour: "1"
+        case .sixHours: "6"
+        case .twelveHours: "12"
+        }
+    }
+
+    /// Integer hours query for Komari / Monitor ping history endpoints.
+    public var wholeHours: Int {
+        switch self {
+        case .fiveMinutes, .fifteenMinutes, .oneHour: 1
+        case .sixHours: 6
+        case .twelveHours: 12
         }
     }
 }
@@ -182,6 +205,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var popoverHeight: Double
     public var aggregateChartMetric: ChartMetric
     public var nodeChartMetrics: [String: ChartMetric]
+    public var nodeChartRanges: [String: ChartRange]
 
     public static let `default` = AppSettings(
         backendURL: "",
@@ -200,7 +224,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         keepPopoverOpen: false,
         popoverHeight: PopoverHeightBounds.defaultHeight,
         aggregateChartMetric: .rate,
-        nodeChartMetrics: [:]
+        nodeChartMetrics: [:],
+        nodeChartRanges: [:]
     )
 
     public init(
@@ -220,7 +245,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         keepPopoverOpen: Bool = false,
         popoverHeight: Double = PopoverHeightBounds.defaultHeight,
         aggregateChartMetric: ChartMetric = .rate,
-        nodeChartMetrics: [String: ChartMetric] = [:]
+        nodeChartMetrics: [String: ChartMetric] = [:],
+        nodeChartRanges: [String: ChartRange] = [:]
     ) {
         self.backendURL = backendURL
         self.backendKind = backendKind
@@ -239,6 +265,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.popoverHeight = popoverHeight
         self.aggregateChartMetric = aggregateChartMetric
         self.nodeChartMetrics = nodeChartMetrics
+        self.nodeChartRanges = nodeChartRanges
     }
 
     public func sanitized() -> AppSettings {
@@ -288,6 +315,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case popoverHeight
         case aggregateChartMetric
         case nodeChartMetrics
+        case nodeChartRanges
     }
 
     public init(from decoder: Decoder) throws {
@@ -310,6 +338,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         popoverHeight = try c.decodeIfPresent(Double.self, forKey: .popoverHeight) ?? d.popoverHeight
         aggregateChartMetric = try c.decodeIfPresent(ChartMetric.self, forKey: .aggregateChartMetric) ?? d.aggregateChartMetric
         nodeChartMetrics = try c.decodeIfPresent([String: ChartMetric].self, forKey: .nodeChartMetrics) ?? d.nodeChartMetrics
+        nodeChartRanges = try c.decodeIfPresent([String: ChartRange].self, forKey: .nodeChartRanges) ?? d.nodeChartRanges
     }
 }
 
@@ -366,12 +395,33 @@ public struct PingSummary: Equatable, Sendable {
 public struct PingData: Equatable, Sendable {
     public let points: [PingPoint]
     public let summary: PingSummary
+    /// Optional historical rate & CPU series fetched alongside ping records
+    /// (populated natively by CF-Server-Monitor `/api/history/all`).
+    public let ratePoints: [NetPoint]
+    public let cpuPoints: [ScalarPoint]
 
-    public static let empty = PingData(points: [], summary: .empty)
+    public static let empty = PingData(points: [], summary: .empty, ratePoints: [], cpuPoints: [])
 
-    public init(points: [PingPoint], summary: PingSummary) {
+    public init(
+        points: [PingPoint],
+        summary: PingSummary,
+        ratePoints: [NetPoint] = [],
+        cpuPoints: [ScalarPoint] = []
+    ) {
         self.points = points
         self.summary = summary
+        self.ratePoints = ratePoints
+        self.cpuPoints = cpuPoints
+    }
+}
+
+public struct HistoryCacheKey: Hashable, Sendable {
+    public let uuid: String
+    public let range: ChartRange
+
+    public init(uuid: String, range: ChartRange) {
+        self.uuid = uuid
+        self.range = range
     }
 }
 
@@ -734,8 +784,8 @@ public struct NetFrame: Equatable, Sendable {
 }
 
 public struct NetHistoryBuffer: Sendable {
-    public static let retentionMs: UInt64 = 6 * 3600 * 1000
-    public static let maxFrames: Int = 20_000
+    public static let retentionMs: UInt64 = 12 * 3600 * 1000
+    public static let maxFrames: Int = 30_000
     private var frames: [NetFrame] = []
 
     public init() {}
@@ -758,54 +808,138 @@ public struct NetHistoryBuffer: Sendable {
         frames.removeAll()
     }
 
-    public func aggregateSeries(rangeSecs: Int, nowMs: UInt64 = ProbeFormat.nowMs(), maxPoints: Int = 180) -> [NetPoint] {
-        let since = nowMs > UInt64(rangeSecs) * 1000 ? nowMs - UInt64(rangeSecs) * 1000 : 0
-        let raw = frames
-            .filter { $0.timestampMs >= since }
-            .map { frame in
-                let up = frame.nodes.values.reduce(0.0) { $0 + ($1.online && $1.hasMetrics ? $1.up : 0) }
-                let down = frame.nodes.values.reduce(0.0) { $0 + ($1.online && $1.hasMetrics ? $1.down : 0) }
-                return NetPoint(timestampMs: frame.timestampMs, up: up, down: down, online: true)
-            }
-        return Self.downsample(raw, maxPoints: maxPoints)
+    /// Bucket width chosen for aligning asynchronous multi-node backend history.
+    private static func bucketWidthMs(for rangeSecs: Int) -> UInt64 {
+        switch rangeSecs {
+        case ...300: 15_000
+        case ...900: 30_000
+        case ...3600: 60_000
+        case ...21_600: 300_000
+        default: 600_000
+        }
     }
 
-    public func nodeSeries(uuid: String, rangeSecs: Int, nowMs: UInt64 = ProbeFormat.nowMs(), maxPoints: Int = 180) -> [NetPoint] {
+    public func aggregateSeries(
+        rangeSecs: Int,
+        backendHistory: [String: PingData] = [:],
+        nowMs: UInt64 = ProbeFormat.nowMs(),
+        maxPoints: Int = 180
+    ) -> [NetPoint] {
         let since = nowMs > UInt64(rangeSecs) * 1000 ? nowMs - UInt64(rangeSecs) * 1000 : 0
-        let raw = frames.compactMap { frame -> NetPoint? in
-            guard frame.timestampMs >= since, let entry = frame.nodes[uuid] else { return nil }
+        let bucketMs = Self.bucketWidthMs(for: rangeSecs)
+
+        // Bucket per-node backend historical rates first, then sum across nodes per bucket.
+        var perBucketPerNode: [UInt64: [String: (upSum: Double, downSum: Double, count: Int)]] = [:]
+        for (uuid, data) in backendHistory {
+            for p in data.ratePoints where p.timestampMs >= since && p.timestampMs <= nowMs {
+                let key = (p.timestampMs / bucketMs) * bucketMs
+                var nodeMap = perBucketPerNode[key] ?? [:]
+                var acc = nodeMap[uuid] ?? (0, 0, 0)
+                acc.upSum += p.up
+                acc.downSum += p.down
+                acc.count += 1
+                nodeMap[uuid] = acc
+                perBucketPerNode[key] = nodeMap
+            }
+        }
+        var out: [NetPoint] = perBucketPerNode.keys.sorted().map { key in
+            let nodeMap = perBucketPerNode[key]!
+            var totalUp = 0.0
+            var totalDown = 0.0
+            for acc in nodeMap.values where acc.count > 0 {
+                totalUp += acc.upSum / Double(acc.count)
+                totalDown += acc.downSum / Double(acc.count)
+            }
+            return NetPoint(timestampMs: key, up: totalUp, down: totalDown, online: true)
+        }
+
+        let lastHistTs = out.last?.timestampMs ?? 0
+        for frame in frames where frame.timestampMs >= since && frame.timestampMs > lastHistTs {
+            let up = frame.nodes.values.reduce(0.0) { $0 + ($1.online && $1.hasMetrics ? $1.up : 0) }
+            let down = frame.nodes.values.reduce(0.0) { $0 + ($1.online && $1.hasMetrics ? $1.down : 0) }
+            out.append(NetPoint(timestampMs: frame.timestampMs, up: up, down: down, online: true))
+        }
+        return Self.downsample(out, maxPoints: maxPoints)
+    }
+
+    public func nodeSeries(
+        uuid: String,
+        rangeSecs: Int,
+        backendHistory: PingData? = nil,
+        nowMs: UInt64 = ProbeFormat.nowMs(),
+        maxPoints: Int = 180
+    ) -> [NetPoint] {
+        let since = nowMs > UInt64(rangeSecs) * 1000 ? nowMs - UInt64(rangeSecs) * 1000 : 0
+        var out = (backendHistory?.ratePoints ?? []).filter { $0.timestampMs >= since && $0.timestampMs <= nowMs }
+        let lastHistTs = out.last?.timestampMs ?? 0
+
+        for frame in frames where frame.timestampMs >= since && frame.timestampMs > lastHistTs {
+            guard let entry = frame.nodes[uuid] else { continue }
             let active = entry.online && entry.hasMetrics
-            return NetPoint(
+            out.append(NetPoint(
                 timestampMs: frame.timestampMs,
                 up: active ? entry.up : 0,
                 down: active ? entry.down : 0,
                 online: entry.online
-            )
+            ))
         }
-        return Self.downsample(raw, maxPoints: maxPoints)
+        return Self.downsample(out, maxPoints: maxPoints)
     }
 
-    public func aggregateCPUSeries(rangeSecs: Int, nowMs: UInt64 = ProbeFormat.nowMs(), maxPoints: Int = 180) -> [ScalarPoint] {
+    public func aggregateCPUSeries(
+        rangeSecs: Int,
+        backendHistory: [String: PingData] = [:],
+        nowMs: UInt64 = ProbeFormat.nowMs(),
+        maxPoints: Int = 180
+    ) -> [ScalarPoint] {
         let since = nowMs > UInt64(rangeSecs) * 1000 ? nowMs - UInt64(rangeSecs) * 1000 : 0
-        let raw = frames.compactMap { frame -> ScalarPoint? in
-            guard frame.timestampMs >= since else { return nil }
-            let active = frame.nodes.values.filter { $0.online && $0.hasMetrics }
-            guard !active.isEmpty else { return nil }
-            let mean = active.reduce(0.0) { $0 + $1.cpu } / Double(active.count)
-            return ScalarPoint(timestampMs: frame.timestampMs, value: min(max(mean, 0), 100))
-        }
-        return Self.downsampleScalar(raw, maxPoints: maxPoints)
-    }
+        let bucketMs = Self.bucketWidthMs(for: rangeSecs)
 
-    public func nodeCPUSeries(uuid: String, rangeSecs: Int, nowMs: UInt64 = ProbeFormat.nowMs(), maxPoints: Int = 180) -> [ScalarPoint] {
-        let since = nowMs > UInt64(rangeSecs) * 1000 ? nowMs - UInt64(rangeSecs) * 1000 : 0
-        let raw = frames.compactMap { frame -> ScalarPoint? in
-            guard frame.timestampMs >= since, let entry = frame.nodes[uuid], entry.online, entry.hasMetrics else {
-                return nil
+        var perBucketPerNode: [UInt64: [String: (sum: Double, count: Int)]] = [:]
+        for (uuid, data) in backendHistory {
+            for p in data.cpuPoints where p.timestampMs >= since && p.timestampMs <= nowMs {
+                let key = (p.timestampMs / bucketMs) * bucketMs
+                var nodeMap = perBucketPerNode[key] ?? [:]
+                var acc = nodeMap[uuid] ?? (0, 0)
+                acc.sum += p.value
+                acc.count += 1
+                nodeMap[uuid] = acc
+                perBucketPerNode[key] = nodeMap
             }
-            return ScalarPoint(timestampMs: frame.timestampMs, value: min(max(entry.cpu, 0), 100))
         }
-        return Self.downsampleScalar(raw, maxPoints: maxPoints)
+        var out: [ScalarPoint] = perBucketPerNode.keys.sorted().compactMap { key in
+            let nodeMap = perBucketPerNode[key]!
+            guard !nodeMap.isEmpty else { return nil }
+            let mean = nodeMap.values.reduce(0.0) { $0 + ($1.count > 0 ? $1.sum / Double($1.count) : 0) } / Double(nodeMap.count)
+            return ScalarPoint(timestampMs: key, value: min(max(mean, 0), 100))
+        }
+
+        let lastHistTs = out.last?.timestampMs ?? 0
+        for frame in frames where frame.timestampMs >= since && frame.timestampMs > lastHistTs {
+            let active = frame.nodes.values.filter { $0.online && $0.hasMetrics }
+            guard !active.isEmpty else { continue }
+            let mean = active.reduce(0.0) { $0 + $1.cpu } / Double(active.count)
+            out.append(ScalarPoint(timestampMs: frame.timestampMs, value: min(max(mean, 0), 100)))
+        }
+        return Self.downsampleScalar(out, maxPoints: maxPoints)
+    }
+
+    public func nodeCPUSeries(
+        uuid: String,
+        rangeSecs: Int,
+        backendHistory: PingData? = nil,
+        nowMs: UInt64 = ProbeFormat.nowMs(),
+        maxPoints: Int = 180
+    ) -> [ScalarPoint] {
+        let since = nowMs > UInt64(rangeSecs) * 1000 ? nowMs - UInt64(rangeSecs) * 1000 : 0
+        var out = (backendHistory?.cpuPoints ?? []).filter { $0.timestampMs >= since && $0.timestampMs <= nowMs }
+        let lastHistTs = out.last?.timestampMs ?? 0
+
+        for frame in frames where frame.timestampMs >= since && frame.timestampMs > lastHistTs {
+            guard let entry = frame.nodes[uuid], entry.online, entry.hasMetrics else { continue }
+            out.append(ScalarPoint(timestampMs: frame.timestampMs, value: min(max(entry.cpu, 0), 100)))
+        }
+        return Self.downsampleScalar(out, maxPoints: maxPoints)
     }
 
     public func aggregateLatencySeries(
@@ -815,8 +949,9 @@ public struct NetHistoryBuffer: Sendable {
         maxPoints: Int = 180
     ) -> [ScalarPoint] {
         let since = nowMs > UInt64(rangeSecs) * 1000 ? nowMs - UInt64(rangeSecs) * 1000 : 0
+        let bucketMs = Self.bucketWidthMs(for: rangeSecs)
         let allPingPoints = pingRecords.values.flatMap(\.points)
-        var series = Self.bucketLatencyPoints(allPingPoints, since: since)
+        var series = Self.bucketLatencyPoints(allPingPoints, since: since, bucketMs: bucketMs)
         let lastHistTs = series.last?.timestampMs ?? 0
 
         for frame in frames where frame.timestampMs >= since && frame.timestampMs > lastHistTs {
@@ -837,7 +972,8 @@ public struct NetHistoryBuffer: Sendable {
         maxPoints: Int = 180
     ) -> [ScalarPoint] {
         let since = nowMs > UInt64(rangeSecs) * 1000 ? nowMs - UInt64(rangeSecs) * 1000 : 0
-        var series = Self.bucketLatencyPoints(pingData?.points ?? [], since: since)
+        let bucketMs = Self.bucketWidthMs(for: rangeSecs)
+        var series = Self.bucketLatencyPoints(pingData?.points ?? [], since: since, bucketMs: bucketMs)
         let lastHistTs = series.last?.timestampMs ?? 0
 
         for frame in frames where frame.timestampMs >= since && frame.timestampMs > lastHistTs {
@@ -855,8 +991,9 @@ public struct NetHistoryBuffer: Sendable {
         maxPoints: Int = 180
     ) -> [ScalarPoint] {
         let since = nowMs > UInt64(rangeSecs) * 1000 ? nowMs - UInt64(rangeSecs) * 1000 : 0
+        let bucketMs = Self.bucketWidthMs(for: rangeSecs)
         let allPingPoints = pingRecords.values.flatMap(\.points)
-        var series = Self.bucketLossPoints(allPingPoints, since: since)
+        var series = Self.bucketLossPoints(allPingPoints, since: since, bucketMs: bucketMs)
         let lastHistTs = series.last?.timestampMs ?? 0
 
         for frame in frames where frame.timestampMs >= since && frame.timestampMs > lastHistTs {
@@ -877,7 +1014,8 @@ public struct NetHistoryBuffer: Sendable {
         maxPoints: Int = 180
     ) -> [ScalarPoint] {
         let since = nowMs > UInt64(rangeSecs) * 1000 ? nowMs - UInt64(rangeSecs) * 1000 : 0
-        var series = Self.bucketLossPoints(pingData?.points ?? [], since: since)
+        let bucketMs = Self.bucketWidthMs(for: rangeSecs)
+        var series = Self.bucketLossPoints(pingData?.points ?? [], since: since, bucketMs: bucketMs)
         let lastHistTs = series.last?.timestampMs ?? 0
 
         for frame in frames where frame.timestampMs >= since && frame.timestampMs > lastHistTs {
@@ -888,10 +1026,7 @@ public struct NetHistoryBuffer: Sendable {
         return Self.downsampleScalar(series, maxPoints: maxPoints)
     }
 
-    /// Group multi-probe historical ping records into 60-second buckets so
-    /// CT/CU/CM/BGP probes at the same sampling interval produce one clean mean.
-    private static func bucketLatencyPoints(_ points: [PingPoint], since: UInt64) -> [ScalarPoint] {
-        let bucketMs: UInt64 = 60_000
+    private static func bucketLatencyPoints(_ points: [PingPoint], since: UInt64, bucketMs: UInt64) -> [ScalarPoint] {
         var buckets: [UInt64: (sum: Double, count: Int)] = [:]
         for p in points where p.timestampMs >= since && p.latencyMs.isFinite && p.latencyMs >= 0 {
             let key = (p.timestampMs / bucketMs) * bucketMs
@@ -906,8 +1041,7 @@ public struct NetHistoryBuffer: Sendable {
         }
     }
 
-    private static func bucketLossPoints(_ points: [PingPoint], since: UInt64) -> [ScalarPoint] {
-        let bucketMs: UInt64 = 60_000
+    private static func bucketLossPoints(_ points: [PingPoint], since: UInt64, bucketMs: UInt64) -> [ScalarPoint] {
         var buckets: [UInt64: (sum: Double, count: Int)] = [:]
         for p in points where p.timestampMs >= since {
             let share = p.lossShare ?? (p.latencyMs < 0 ? 1.0 : 0.0)

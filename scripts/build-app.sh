@@ -28,6 +28,14 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/${APP_NAME}"
 strip -x "$MACOS_DIR/${APP_NAME}" 2>/dev/null || true
 
+# SwiftPM stamps LC_BUILD_VERSION.sdk with the package deployment target (14.0),
+# which makes macOS 26/27 run the binary in legacy compatibility mode without
+# Liquid Glass. Stamp the actual macOS SDK version so AppKit & SwiftUI enable
+# full native Liquid Glass chrome, floating glass sidebars, and glass controls.
+SDK_VER="$(xcrun --show-sdk-version 2>/dev/null || echo 27.2)"
+vtool -set-build-version macos 14.0 "$SDK_VER" -replace \
+  -output "$MACOS_DIR/${APP_NAME}" "$MACOS_DIR/${APP_NAME}"
+
 echo "==> Generating macOS AppIcon.icns..."
 ICONSET_DIR="$BUILD_DIR/AppIcon.iconset"
 rm -rf "$ICONSET_DIR"
@@ -147,6 +155,12 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
   <string>${VERSION}</string>
   <key>CFBundleVersion</key>
   <string>1</string>
+  <key>DTPlatformName</key>
+  <string>macosx</string>
+  <key>DTPlatformVersion</key>
+  <string>${SDK_VER}</string>
+  <key>DTSDKName</key>
+  <string>macosx${SDK_VER}</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>LSUIElement</key>

@@ -43,8 +43,7 @@ final class AppModel {
     var snapshot: MonitorSnapshot = .offline("正在连接后端…")
     var history = NetHistoryBuffer()
     var pingRecords: [String: PingData] = [:]
-
-    // Popover transient UI state
+    var rangeHistory: [HistoryCacheKey: PingData] = [:]
     var isPinned = false {
         didSet { onPinChanged?(isPinned) }
     }
@@ -102,6 +101,7 @@ final class AppModel {
         snapshot = update.snapshot
         history = update.history
         pingRecords = update.pingRecords
+        rangeHistory = update.rangeHistory
         if nodePickerOptions.isEmpty && !snapshot.nodes.isEmpty {
             nodePickerOptions = snapshot.nodes.map { NodeOption(uuid: $0.uuid, name: $0.name, tags: $0.tags) }
         }
@@ -147,6 +147,9 @@ final class AppModel {
             expandedNodeIDs.remove(uuid)
         } else {
             expandedNodeIDs.insert(uuid)
+            let range = nodeChartRange(for: uuid)
+            let eng = engine
+            Task { await eng?.requestNodeHistory(uuid: uuid, range: range) }
         }
     }
 
@@ -174,6 +177,8 @@ final class AppModel {
     func setChartRange(_ range: ChartRange) {
         settings.chartRange = range
         commitSettingsNow()
+        let eng = engine
+        Task { await eng?.requestFleetHistory(range: range) }
     }
 
     func savePopoverHeight(_ height: Double) {
@@ -205,6 +210,17 @@ final class AppModel {
             settings.nodeChartMetrics[uuid] = metric
         }
         try? store.save(settings.sanitized())
+    }
+
+    func nodeChartRange(for uuid: String) -> ChartRange {
+        settings.nodeChartRanges[uuid] ?? settings.chartRange
+    }
+
+    func setNodeChartRange(for uuid: String, range: ChartRange) {
+        settings.nodeChartRanges[uuid] = range
+        try? store.save(settings.sanitized())
+        let eng = engine
+        Task { await eng?.requestNodeHistory(uuid: uuid, range: range) }
     }
 
     func setSort(_ key: NodeSortKey) {
@@ -421,45 +437,84 @@ final class AppModel {
         }
     }
 
-    var aggregateChartSeries: [NetPoint] {
-        history.aggregateSeries(rangeSecs: settings.chartRange.rawValue)
+    private func historyMap(for range: ChartRange) -> [String: PingData] {
+        var out: [String: PingData] = [:]
+        for node in snapshot.nodes {
+            if let exact = rangeHistory[HistoryCacheKey(uuid: node.uuid, range: range)] {
+                out[node.uuid] = exact
+            } else if range.rawValue <= ChartRange.oneHour.rawValue, let oneH = pingRecords[node.uuid] {
+                out[node.uuid] = oneH
+            }
+        }
+        return out
     }
 
-    func nodeChartSeries(uuid: String) -> [NetPoint] {
-        history.nodeSeries(uuid: uuid, rangeSecs: settings.chartRange.rawValue)
+    private func nodeHistory(uuid: String, range: ChartRange) -> PingData? {
+        if let exact = rangeHistory[HistoryCacheKey(uuid: uuid, range: range)] {
+            return exact
+        }
+        if range.rawValue <= ChartRange.oneHour.rawValue {
+            return pingRecords[uuid]
+        }
+        return nil
+    }
+
+    var aggregateChartSeries: [NetPoint] {
+        let range = settings.chartRange
+        return history.aggregateSeries(
+            rangeSecs: range.rawValue,
+            backendHistory: historyMap(for: range)
+        )
+    }
+
+    func nodeChartSeries(uuid: String, range: ChartRange) -> [NetPoint] {
+        history.nodeSeries(
+            uuid: uuid,
+            rangeSecs: range.rawValue,
+            backendHistory: nodeHistory(uuid: uuid, range: range)
+        )
     }
 
     var aggregateScalarSeries: [ScalarPoint] {
-        let range = settings.chartRange.rawValue
+        let range = settings.chartRange
+        let map = historyMap(for: range)
         switch settings.aggregateChartMetric {
         case .rate:
             return []
         case .cpu:
-            return history.aggregateCPUSeries(rangeSecs: range)
+            return history.aggregateCPUSeries(rangeSecs: range.rawValue, backendHistory: map)
         case .latency:
-            return history.aggregateLatencySeries(rangeSecs: range, pingRecords: pingRecords)
+            return history.aggregateLatencySeries(rangeSecs: range.rawValue, pingRecords: map)
         case .loss:
-            return history.aggregateLossSeries(rangeSecs: range, pingRecords: pingRecords)
+            return history.aggregateLossSeries(rangeSecs: range.rawValue, pingRecords: map)
         }
     }
 
-    func nodeScalarSeries(uuid: String, metric: ChartMetric) -> [ScalarPoint] {
-        let range = settings.chartRange.rawValue
+    func nodeScalarSeries(uuid: String, metric: ChartMetric, range: ChartRange) -> [ScalarPoint] {
+        let hist = nodeHistory(uuid: uuid, range: range)
         switch metric {
         case .rate:
             return []
         case .cpu:
-            return history.nodeCPUSeries(uuid: uuid, rangeSecs: range)
+            return history.nodeCPUSeries(uuid: uuid, rangeSecs: range.rawValue, backendHistory: hist)
         case .latency:
-            return history.nodeLatencySeries(uuid: uuid, rangeSecs: range, pingData: pingRecords[uuid])
+            return history.nodeLatencySeries(uuid: uuid, rangeSecs: range.rawValue, pingData: hist)
         case .loss:
-            return history.nodeLossSeries(uuid: uuid, rangeSecs: range, pingData: pingRecords[uuid])
+            return history.nodeLossSeries(uuid: uuid, rangeSecs: range.rawValue, pingData: hist)
         }
     }
 
     var sharedChartMaxRate: Double {
-        var peak: Double = 1024 // minimum 1 KB/s scale so flatlines stay clean
+        var peak: Double = 1024
         for p in aggregateChartSeries {
+            peak = max(peak, p.up, p.down)
+        }
+        return peak * 1.15
+    }
+
+    func nodeMaxRate(points: [NetPoint]) -> Double {
+        var peak: Double = 1024
+        for p in points {
             peak = max(peak, p.up, p.down)
         }
         return peak * 1.15

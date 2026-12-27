@@ -72,7 +72,7 @@ struct PopoverView: View {
                     .lineLimit(1)
                 if model.snapshot.backendOK {
                     let agg = model.aggregate
-                    Text("在线 \(agg.online) / \(agg.total)")
+                    Text("在线 \(agg.online)/\(agg.total) · 内存 \(Int(agg.memPct.rounded()))%")
                         .font(.system(size: 10.5).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -142,69 +142,73 @@ struct PopoverView: View {
         )
     }
 
-    // MARK: - Summary + Chart
+    // MARK: - Summary + Clickable Metric Tiles + Chart
 
     private var summarySection: some View {
         let agg = model.aggregate
+        let activeMetric = model.settings.aggregateChartMetric
         return VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                SummaryTile(
-                    title: "上行",
-                    value: ProbeFormat.rate(agg.netUp),
-                    tint: .green
-                )
-                SummaryTile(
-                    title: "下行",
-                    value: ProbeFormat.rate(agg.netDown),
-                    tint: .accentColor
-                )
-                SummaryTile(
+            HStack(spacing: 5.5) {
+                SelectableSummaryTile(
+                    title: "速率",
+                    value: "↓\(ProbeFormat.menuBarRate(agg.netDown))",
+                    subtitle: "↑\(ProbeFormat.menuBarRate(agg.netUp))",
+                    tint: .accentColor,
+                    selected: activeMetric == .rate
+                ) {
+                    model.setAggregateChartMetric(.rate)
+                }
+
+                SelectableSummaryTile(
                     title: "CPU",
-                    value: String(format: "%.0f%%", agg.cpu),
-                    tint: agg.cpu >= model.settings.cpuWarnPct ? .orange : .primary
-                )
-                SummaryTile(
-                    title: "内存",
-                    value: String(format: "%.0f%%", agg.memPct),
-                    tint: agg.memPct >= model.settings.memWarnPct ? .orange : .primary
-                )
+                    value: String(format: "%.1f%%", agg.cpu),
+                    subtitle: "均值",
+                    tint: agg.cpu >= model.settings.cpuWarnPct ? .orange : .purple,
+                    selected: activeMetric == .cpu
+                ) {
+                    model.setAggregateChartMetric(.cpu)
+                }
+
+                SelectableSummaryTile(
+                    title: "延迟",
+                    value: agg.avgLatencyMs.map { "\(Int($0.rounded()))ms" } ?? "—",
+                    subtitle: "均值",
+                    tint: .cyan,
+                    selected: activeMetric == .latency
+                ) {
+                    model.setAggregateChartMetric(.latency)
+                }
+
+                SelectableSummaryTile(
+                    title: "丢包",
+                    value: agg.avgLossPct.map { String(format: "%.1f%%", $0) } ?? "—",
+                    subtitle: "均值",
+                    tint: (agg.avgLossPct ?? 0) >= 5 ? .red : .orange,
+                    selected: activeMetric == .loss
+                ) {
+                    model.setAggregateChartMetric(.loss)
+                }
             }
 
             VStack(spacing: 5) {
                 HStack(spacing: 6) {
-                    ChartMetricSwitcher(selection: model.settings.aggregateChartMetric) { metric in
-                        model.setAggregateChartMetric(metric)
-                    }
-
-                    aggregateChartLegend(agg)
+                    aggregateChartLegend
 
                     Spacer(minLength: 4)
 
-                    HStack(spacing: 2) {
-                        ForEach(ChartRange.allCases) { range in
-                            Button(range.shortLabel) {
-                                model.setChartRange(range)
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 10, weight: model.settings.chartRange == range ? .semibold : .regular).monospacedDigit())
-                            .foregroundStyle(model.settings.chartRange == range ? .primary : .secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(model.settings.chartRange == range ? Color.primary.opacity(0.1) : .clear)
-                            )
-                        }
+                    ChartRangePicker(selection: model.settings.chartRange) { range in
+                        model.setChartRange(range)
                     }
                 }
 
                 MetricChartView(
-                    metric: model.settings.aggregateChartMetric,
+                    metric: activeMetric,
+                    range: model.settings.chartRange,
                     ratePoints: model.aggregateChartSeries,
                     scalarPoints: model.aggregateScalarSeries,
                     maxRateY: model.sharedChartMaxRate,
                     cpuWarnPct: model.settings.cpuWarnPct,
-                    height: 76
+                    height: 82
                 )
             }
             .padding(8)
@@ -220,39 +224,67 @@ struct PopoverView: View {
     }
 
     @ViewBuilder
-    private func aggregateChartLegend(_ agg: FleetAggregate) -> some View {
+    private var aggregateChartLegend: some View {
+        let range = model.settings.chartRange
         switch model.settings.aggregateChartMetric {
         case .rate:
-            HStack(spacing: 7) {
-                HStack(spacing: 3.5) {
+            HStack(spacing: 6) {
+                HStack(spacing: 3) {
                     Circle().fill(Color.green).frame(width: 5.5, height: 5.5)
                     Text("上行")
-                        .font(.system(size: 10))
+                        .font(.system(size: 9.5))
                         .foregroundStyle(.secondary)
                 }
-                HStack(spacing: 3.5) {
+                HStack(spacing: 3) {
                     Circle().fill(Color.accentColor).frame(width: 5.5, height: 5.5)
                     Text("下行")
-                        .font(.system(size: 10))
+                        .font(.system(size: 9.5))
                         .foregroundStyle(.secondary)
+                }
+                if let meanUp = meanRateUp(model.aggregateChartSeries),
+                   let meanDown = meanRateDown(model.aggregateChartSeries)
+                {
+                    Text("· \(range.shortLabel)均值 ↑\(ProbeFormat.menuBarRate(meanUp)) ↓\(ProbeFormat.menuBarRate(meanDown))")
+                        .font(.system(size: 9).monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
         case .latency:
-            Text(agg.avgLatencyMs.map { "均值 \(Int($0.rounded())) ms" } ?? "无延迟数据")
-                .font(.system(size: 10).monospacedDigit())
+            let mean = meanScalar(model.aggregateScalarSeries)
+            Text(mean.map { "\(range.shortLabel) 延迟均值 \(Int($0.rounded())) ms" } ?? "\(range.shortLabel) 延迟")
+                .font(.system(size: 9.5).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         case .loss:
-            Text(agg.avgLossPct.map { String(format: "均值 %.1f%%", $0) } ?? "无丢包数据")
-                .font(.system(size: 10).monospacedDigit())
+            let mean = meanScalar(model.aggregateScalarSeries)
+            Text(mean.map { String(format: "%@ 丢包均值 %.1f%%", range.shortLabel, $0) } ?? "\(range.shortLabel) 丢包")
+                .font(.system(size: 9.5).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         case .cpu:
-            Text(String(format: "均值 %.1f%%", agg.cpu))
-                .font(.system(size: 10).monospacedDigit())
+            let mean = meanScalar(model.aggregateScalarSeries)
+            Text(mean.map { String(format: "%@ CPU 均值 %.1f%%", range.shortLabel, $0) } ?? "\(range.shortLabel) CPU")
+                .font(.system(size: 9.5).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
+    }
+
+    private func meanRateUp(_ pts: [NetPoint]) -> Double? {
+        guard !pts.isEmpty else { return nil }
+        return pts.reduce(0.0) { $0 + $1.up } / Double(pts.count)
+    }
+
+    private func meanRateDown(_ pts: [NetPoint]) -> Double? {
+        guard !pts.isEmpty else { return nil }
+        return pts.reduce(0.0) { $0 + $1.down } / Double(pts.count)
+    }
+
+    private func meanScalar(_ pts: [ScalarPoint]) -> Double? {
+        guard !pts.isEmpty else { return nil }
+        return pts.reduce(0.0) { $0 + $1.value } / Double(pts.count)
     }
 
     // MARK: - Search / Group / Tag / Sort Bar
@@ -402,6 +434,8 @@ struct PopoverView: View {
                     VStack(spacing: 6) {
                         ForEach(nodes) { node in
                             let nodeMetric = model.nodeChartMetric(for: node.uuid)
+                            let nodeRange = model.nodeChartRange(for: node.uuid)
+                            let nodeRates = model.nodeChartSeries(uuid: node.uuid, range: nodeRange)
                             NodeRowView(
                                 node: node,
                                 badgeMode: model.effectiveBadge,
@@ -409,12 +443,16 @@ struct PopoverView: View {
                                 memWarn: model.settings.memWarnPct,
                                 isExpanded: model.expandedNodeIDs.contains(node.uuid),
                                 chartMetric: nodeMetric,
-                                nodeRateSeries: model.nodeChartSeries(uuid: node.uuid),
-                                nodeScalarSeries: model.nodeScalarSeries(uuid: node.uuid, metric: nodeMetric),
-                                sharedChartMaxY: model.sharedChartMaxRate,
+                                chartRange: nodeRange,
+                                nodeRateSeries: nodeRates,
+                                nodeScalarSeries: model.nodeScalarSeries(uuid: node.uuid, metric: nodeMetric, range: nodeRange),
+                                maxRateY: model.nodeMaxRate(points: nodeRates),
                                 pingData: model.pingRecords[node.uuid],
                                 onSelectChartMetric: { metric in
                                     model.setNodeChartMetric(for: node.uuid, metric: metric)
+                                },
+                                onSelectChartRange: { range in
+                                    model.setNodeChartRange(for: node.uuid, range: range)
                                 },
                                 onToggle: {
                                     withAnimation(.easeInOut(duration: 0.18)) {
@@ -472,29 +510,57 @@ struct PopoverView: View {
     }
 }
 
-private struct SummaryTile: View {
+private struct SelectableSummaryTile: View {
     let title: String
     let value: String
+    let subtitle: String
     let tint: Color
+    let selected: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                .foregroundStyle(tint)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 9.5, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? tint : .secondary)
+                    Spacer(minLength: 0)
+                    if selected {
+                        Circle()
+                            .fill(tint)
+                            .frame(width: 4.5, height: 4.5)
+                    }
+                }
+                Text(value)
+                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(selected ? .primary : tint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(subtitle)
+                    .font(.system(size: 9).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 5.5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(selected ? tint.opacity(0.13) : Color.primary.opacity(isHovering ? 0.065 : 0.035))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(selected ? tint.opacity(0.42) : Color.clear, lineWidth: 0.9)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.035))
-        )
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help("点击在下方总览图表显示「\(title)」曲线")
     }
 }
 

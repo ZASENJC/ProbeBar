@@ -1,125 +1,41 @@
-import AppKit
 import Charts
 import ProbeBarCore
 import SwiftUI
 
-/// Compact native dropdown button for switching chart telemetry between
-/// 速率 / 延迟 / 丢包 / CPU. Renders an exact-sized SwiftUI pill and opens a
-/// genuine AppKit `NSMenu` so macOS `NSPopUpButton` never overrides icon/text sizing.
-struct ChartMetricSwitcher: View {
-    let selection: ChartMetric
-    let onSelect: (ChartMetric) -> Void
-
-    @State private var isHovering = false
-    @State private var anchorView: NSView?
+/// Compact segmented pill bar for switching chart time range (5m / 15m / 1h / 6h / 12h).
+struct ChartRangePicker: View {
+    let selection: ChartRange
+    let onSelect: (ChartRange) -> Void
 
     var body: some View {
-        Button {
-            showNativeMenu()
-        } label: {
-            HStack(spacing: 3.5) {
-                Image(systemName: selection.symbolName)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(metricTint(selection))
-                    .frame(width: 11, height: 11)
-                Text(selection.label)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.primary)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 7.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2.5)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color.primary.opacity(isHovering ? 0.12 : 0.07))
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
-        .background(MenuAnchorRepresentable(anchorView: $anchorView))
-        .help("切换实时图表指标：速率 / 延迟 / 丢包 / CPU")
-    }
-
-    private func showNativeMenu() {
-        guard let anchor = anchorView else { return }
-        let menu = NSMenu()
-        let coordinator = MetricMenuTarget(onSelect: onSelect)
-        for metric in ChartMetric.allCases {
-            let item = NSMenuItem(
-                title: metric.fullLabel,
-                action: #selector(MetricMenuTarget.pick(_:)),
-                keyEquivalent: ""
-            )
-            item.target = coordinator
-            item.representedObject = metric
-            item.state = (metric == selection) ? .on : .off
-            if let img = NSImage(systemSymbolName: metric.symbolName, accessibilityDescription: metric.fullLabel) {
-                let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
-                item.image = img.withSymbolConfiguration(cfg) ?? img
-            }
-            menu.addItem(item)
-        }
-        // Keep coordinator alive for the synchronous duration of `popUp`.
-        _ = withExtendedLifetime(coordinator) {
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: anchor)
-        }
-    }
-
-    private func metricTint(_ metric: ChartMetric) -> Color {
-        switch metric {
-        case .rate: .accentColor
-        case .latency: .cyan
-        case .loss: .orange
-        case .cpu: .purple
-        }
-    }
-}
-
-@MainActor
-private final class MetricMenuTarget: NSObject {
-    let onSelect: (ChartMetric) -> Void
-
-    init(onSelect: @escaping (ChartMetric) -> Void) {
-        self.onSelect = onSelect
-    }
-
-    @objc func pick(_ sender: NSMenuItem) {
-        if let metric = sender.representedObject as? ChartMetric {
-            onSelect(metric)
-        }
-    }
-}
-
-private final class PassThroughAnchorView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-private struct MenuAnchorRepresentable: NSViewRepresentable {
-    @Binding var anchorView: NSView?
-
-    func makeNSView(context: Context) -> NSView {
-        let view = PassThroughAnchorView()
-        DispatchQueue.main.async {
-            anchorView = view
-        }
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        if anchorView !== nsView {
-            DispatchQueue.main.async {
-                anchorView = nsView
+        HStack(spacing: 1.5) {
+            ForEach(ChartRange.allCases) { range in
+                let active = selection == range
+                Button {
+                    onSelect(range)
+                } label: {
+                    Text(range.shortLabel)
+                        .font(.system(size: 9.5, weight: active ? .semibold : .regular).monospacedDigit())
+                        .foregroundStyle(active ? .primary : .secondary)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(active ? Color.primary.opacity(0.11) : .clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
     }
 }
 
-/// Unified native Swift Charts view supporting all 4 telemetry metrics.
+/// Unified native Swift Charts view supporting all 4 telemetry metrics with
+/// an explicit X-axis domain matching the selected `ChartRange`.
 struct MetricChartView: View {
     let metric: ChartMetric
+    let range: ChartRange
     let ratePoints: [NetPoint]
     let scalarPoints: [ScalarPoint]
     let maxRateY: Double
@@ -129,6 +45,7 @@ struct MetricChartView: View {
 
     init(
         metric: ChartMetric,
+        range: ChartRange,
         ratePoints: [NetPoint],
         scalarPoints: [ScalarPoint],
         maxRateY: Double,
@@ -137,6 +54,7 @@ struct MetricChartView: View {
         compact: Bool = false
     ) {
         self.metric = metric
+        self.range = range
         self.ratePoints = ratePoints
         self.scalarPoints = scalarPoints
         self.maxRateY = max(maxRateY, 1024)
@@ -145,11 +63,18 @@ struct MetricChartView: View {
         self.compact = compact
     }
 
+    private var xDomain: ClosedRange<Date> {
+        let now = Date()
+        let start = now.addingTimeInterval(-Double(range.rawValue))
+        return start...now
+    }
+
     var body: some View {
         switch metric {
         case .rate:
             TrafficChartView(
                 points: ratePoints,
+                xDomain: xDomain,
                 maxY: maxRateY,
                 height: height,
                 compact: compact
@@ -159,12 +84,13 @@ struct MetricChartView: View {
             let upper = max(50.0, (peak * 1.2).rounded(.up))
             ScalarChartView(
                 points: scalarPoints,
+                xDomain: xDomain,
                 seriesName: "延迟",
                 color: .cyan,
                 upperBound: upper,
                 height: height,
                 compact: compact,
-                emptyLabel: "暂无延迟采样…",
+                emptyLabel: "暂无 \(range.shortLabel) 延迟数据…",
                 formatY: { "\(Int($0.rounded()))ms" }
             )
         case .loss:
@@ -173,12 +99,13 @@ struct MetricChartView: View {
             let color: Color = peak >= 5.0 ? .red : .orange
             ScalarChartView(
                 points: scalarPoints,
+                xDomain: xDomain,
                 seriesName: "丢包",
                 color: color,
                 upperBound: upper,
                 height: height,
                 compact: compact,
-                emptyLabel: "暂无丢包采样…",
+                emptyLabel: "暂无 \(range.shortLabel) 丢包数据…",
                 formatY: { String(format: "%.0f%%", $0) }
             )
         case .cpu:
@@ -186,12 +113,13 @@ struct MetricChartView: View {
             let color: Color = peak >= cpuWarnPct ? .orange : .purple
             ScalarChartView(
                 points: scalarPoints,
+                xDomain: xDomain,
                 seriesName: "CPU",
                 color: color,
                 upperBound: 100.0,
                 height: height,
                 compact: compact,
-                emptyLabel: "等待 CPU 采样…",
+                emptyLabel: "等待 \(range.shortLabel) CPU 数据…",
                 formatY: { "\(Int($0.rounded()))%" }
             )
         }
@@ -201,20 +129,14 @@ struct MetricChartView: View {
 /// Native Swift Charts dual-series network rate chart (Upload + Download).
 struct TrafficChartView: View {
     let points: [NetPoint]
+    let xDomain: ClosedRange<Date>
     let maxY: Double
     let height: CGFloat
     let compact: Bool
 
-    init(points: [NetPoint], maxY: Double, height: CGFloat = 78, compact: Bool = false) {
-        self.points = points
-        self.maxY = max(maxY, 1024)
-        self.height = height
-        self.compact = compact
-    }
-
     var body: some View {
         if points.count < 2 {
-            chartPlaceholder(points.isEmpty ? "等待采样数据…" : "正在累积曲线…", height: height)
+            chartPlaceholder(points.isEmpty ? "等待采样数据…" : "正在加载历史曲线…", height: height)
         } else {
             Chart {
                 ForEach(points) { pt in
@@ -265,17 +187,16 @@ struct TrafficChartView: View {
                     .interpolationMethod(.monotone)
                 }
             }
+            .chartXScale(domain: xDomain)
             .chartYScale(domain: 0...maxY)
             .chartLegend(.hidden)
             .chartXAxis {
-                if !compact {
-                    AxisMarks(values: .automatic(desiredCount: 3)) { _ in
-                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 3]))
-                            .foregroundStyle(.quaternary)
-                        AxisValueLabel(format: .dateTime.hour().minute())
-                            .font(.system(size: 9).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
+                AxisMarks(values: .automatic(desiredCount: compact ? 3 : 4)) { _ in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 3]))
+                        .foregroundStyle(.quaternary)
+                    AxisValueLabel(format: .dateTime.hour().minute())
+                        .font(.system(size: 8.5).monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
             }
             .chartYAxis {
@@ -285,7 +206,7 @@ struct TrafficChartView: View {
                     if let bps = value.as(Double.self) {
                         AxisValueLabel {
                             Text(ProbeFormat.menuBarRate(bps))
-                                .font(.system(size: 9).monospacedDigit())
+                                .font(.system(size: 8.5).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -299,6 +220,7 @@ struct TrafficChartView: View {
 /// Native Swift Charts single-series telemetry chart for Latency / Loss / CPU.
 private struct ScalarChartView: View {
     let points: [ScalarPoint]
+    let xDomain: ClosedRange<Date>
     let seriesName: String
     let color: Color
     let upperBound: Double
@@ -309,7 +231,7 @@ private struct ScalarChartView: View {
 
     var body: some View {
         if points.count < 2 {
-            chartPlaceholder(points.isEmpty ? emptyLabel : "正在累积曲线…", height: height)
+            chartPlaceholder(points.isEmpty ? emptyLabel : "正在加载历史曲线…", height: height)
         } else {
             Chart {
                 ForEach(points) { pt in
@@ -335,17 +257,16 @@ private struct ScalarChartView: View {
                     .interpolationMethod(.monotone)
                 }
             }
+            .chartXScale(domain: xDomain)
             .chartYScale(domain: 0...max(upperBound, 1))
             .chartLegend(.hidden)
             .chartXAxis {
-                if !compact {
-                    AxisMarks(values: .automatic(desiredCount: 3)) { _ in
-                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 3]))
-                            .foregroundStyle(.quaternary)
-                        AxisValueLabel(format: .dateTime.hour().minute())
-                            .font(.system(size: 9).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
+                AxisMarks(values: .automatic(desiredCount: compact ? 3 : 4)) { _ in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 3]))
+                        .foregroundStyle(.quaternary)
+                    AxisValueLabel(format: .dateTime.hour().minute())
+                        .font(.system(size: 8.5).monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
             }
             .chartYAxis {
@@ -355,7 +276,7 @@ private struct ScalarChartView: View {
                     if let v = value.as(Double.self) {
                         AxisValueLabel {
                             Text(formatY(v))
-                                .font(.system(size: 9).monospacedDigit())
+                                .font(.system(size: 8.5).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                     }

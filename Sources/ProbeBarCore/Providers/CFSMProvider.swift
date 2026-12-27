@@ -530,28 +530,19 @@ public enum CFSMProvider {
         return parseConfig(data)
     }
 
-    // MARK: - Ping History (`GET /api/history/all`)
+    // MARK: - Full Historical Telemetry (`GET /api/history/all`)
 
-    public static func allowedHistoryHours(_ hours: Int) -> Int {
-        switch hours {
-        case ...1: 1
-        case 2...6: 6
-        case 7...12: 12
-        default: 24
-        }
-    }
-
-    public static func fetchPing(
+    public static func fetchHistory(
         client: ProbeHTTPClient,
         base: String,
         credential: String,
         uuid: String,
-        hours: Int
+        range: ChartRange
     ) async -> PingData? {
         guard uuid.hasPrefix(uuidPrefix) else { return nil }
         let rawId = String(uuid.dropFirst(uuidPrefix.count))
         guard let encoded = rawId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "\(base)/api/history/all?id=\(encoded)&hours=\(allowedHistoryHours(hours))")
+              let url = URL(string: "\(base)/api/history/all?id=\(encoded)&hours=\(range.cfsmHoursParam)")
         else { return nil }
         guard let (status, data) = try? await client.get(url: url, headers: authHeaders(credential: credential)),
               (200..<300).contains(status)
@@ -574,9 +565,26 @@ public enum CFSMProvider {
             ("ping_node_4", "loss_node_4", 8),
         ]
         var points: [PingPoint] = []
+        var ratePoints: [NetPoint] = []
+        var cpuPoints: [ScalarPoint] = []
         for row in rows {
             let ts = ProbeFormat.normalizeTimestampMs(jsonUInt64(row["timestamp"]))
             guard ts > 0 else { continue }
+
+            if let cpu = optionalDouble(row["cpu"]) {
+                cpuPoints.append(ScalarPoint(timestampMs: ts, value: min(max(cpu, 0), 100)))
+            }
+            let netIn = optionalDouble(row["net_in_speed"])
+            let netOut = optionalDouble(row["net_out_speed"])
+            if netIn != nil || netOut != nil {
+                ratePoints.append(NetPoint(
+                    timestampMs: ts,
+                    up: max(0, netOut ?? 0),
+                    down: max(0, netIn ?? 0),
+                    online: true
+                ))
+            }
+
             for (pingKey, lossKey, taskId) in specs {
                 let ping = ProbeMetric.parse(row[pingKey])
                 let loss = ProbeMetric.parse(row[lossKey])
@@ -598,7 +606,14 @@ public enum CFSMProvider {
             }
         }
         points.sort { $0.timestampMs < $1.timestampMs }
-        return PingData(points: points, summary: summarizePing(points))
+        ratePoints.sort { $0.timestampMs < $1.timestampMs }
+        cpuPoints.sort { $0.timestampMs < $1.timestampMs }
+        return PingData(
+            points: points,
+            summary: summarizePing(points),
+            ratePoints: ratePoints,
+            cpuPoints: cpuPoints
+        )
     }
 
     // MARK: - Live Session (WS + Automatic HTTP Fallback)

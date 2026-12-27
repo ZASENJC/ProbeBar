@@ -162,6 +162,9 @@ final class ProbeBarCoreTests: XCTestCase {
         [
           {
             "timestamp": 1780000000000,
+            "cpu": 18.5,
+            "net_in_speed": 2048,
+            "net_out_speed": 1024,
             "ping_ct": 20, "loss_ct": 0,
             "ping_cu": null, "loss_cu": 100,
             "ping_cm": false, "loss_cm": false,
@@ -169,6 +172,9 @@ final class ProbeBarCoreTests: XCTestCase {
           },
           {
             "timestamp": 1780000060000,
+            "cpu": 24.0,
+            "net_in_speed": 4096,
+            "net_out_speed": 512,
             "ping_ct": 30, "loss_ct": 25,
             "ping_cu": 40, "loss_cu": 0
           }
@@ -176,11 +182,81 @@ final class ProbeBarCoreTests: XCTestCase {
         """
         let ping = CFSMProvider.parseHistoryPing(Data(body.utf8))
         XCTAssertEqual(ping.points.count, 4)
+        XCTAssertEqual(ping.cpuPoints.count, 2)
+        XCTAssertEqual(ping.cpuPoints[0].value, 18.5, accuracy: 1e-6)
+        XCTAssertEqual(ping.ratePoints.count, 2)
+        XCTAssertEqual(ping.ratePoints[1].down, 4096.0, accuracy: 1e-6)
+        XCTAssertEqual(ping.ratePoints[1].up, 512.0, accuracy: 1e-6)
         let timeout = ping.points.first { $0.taskId == 2 && $0.latencyMs < 0 }
         XCTAssertNotNil(timeout)
         XCTAssertEqual(timeout?.lossShare, 1.0)
         XCTAssertEqual(ping.summary.latencyMs ?? -1, 35.0, accuracy: 1e-9)
         XCTAssertEqual(ping.summary.lossShare ?? -1, 0.3125, accuracy: 1e-9)
+    }
+
+    func testChartRange12hAndBackendHistoryMerge() {
+        XCTAssertEqual(ChartRange.fiveMinutes.cfsmHoursParam, "0.167")
+        XCTAssertEqual(ChartRange.fifteenMinutes.cfsmHoursParam, "0.5")
+        XCTAssertEqual(ChartRange.oneHour.cfsmHoursParam, "1")
+        XCTAssertEqual(ChartRange.sixHours.cfsmHoursParam, "6")
+        XCTAssertEqual(ChartRange.twelveHours.cfsmHoursParam, "12")
+
+        let baseMs: UInt64 = 1_780_000_000_000
+        let h1 = PingData(
+            points: [],
+            summary: .empty,
+            ratePoints: [
+                NetPoint(timestampMs: baseMs, up: 100, down: 200),
+                NetPoint(timestampMs: baseMs + 600_000, up: 300, down: 400),
+            ],
+            cpuPoints: [
+                ScalarPoint(timestampMs: baseMs, value: 20),
+                ScalarPoint(timestampMs: baseMs + 600_000, value: 40),
+            ]
+        )
+        let h2 = PingData(
+            points: [],
+            summary: .empty,
+            ratePoints: [
+                NetPoint(timestampMs: baseMs + 5000, up: 50, down: 100),
+                NetPoint(timestampMs: baseMs + 605_000, up: 150, down: 200),
+            ],
+            cpuPoints: [
+                ScalarPoint(timestampMs: baseMs + 5000, value: 40),
+                ScalarPoint(timestampMs: baseMs + 605_000, value: 60),
+            ]
+        )
+
+        var buf = NetHistoryBuffer()
+        buf.push(NetFrame(
+            timestampMs: baseMs + 1_200_000,
+            nodes: [
+                "n1": NodeFrameSample(up: 500, down: 600, cpu: 30),
+                "n2": NodeFrameSample(up: 100, down: 200, cpu: 50),
+            ]
+        ))
+
+        let aggRates = buf.aggregateSeries(
+            rangeSecs: ChartRange.twelveHours.rawValue,
+            backendHistory: ["n1": h1, "n2": h2],
+            nowMs: baseMs + 1_300_000
+        )
+        XCTAssertEqual(aggRates.count, 3)
+        // First bucket sums n1(100/200) + n2(50/100) = 150/300
+        XCTAssertEqual(aggRates[0].up, 150.0, accuracy: 1e-6)
+        XCTAssertEqual(aggRates[0].down, 300.0, accuracy: 1e-6)
+        // Live frame sums 500+100=600, 600+200=800
+        XCTAssertEqual(aggRates[2].up, 600.0, accuracy: 1e-6)
+        XCTAssertEqual(aggRates[2].down, 800.0, accuracy: 1e-6)
+
+        let aggCPU = buf.aggregateCPUSeries(
+            rangeSecs: ChartRange.twelveHours.rawValue,
+            backendHistory: ["n1": h1, "n2": h2],
+            nowMs: baseMs + 1_300_000
+        )
+        XCTAssertEqual(aggCPU.count, 3)
+        XCTAssertEqual(aggCPU[0].value, 30.0, accuracy: 1e-6)
+        XCTAssertEqual(aggCPU[2].value, 40.0, accuracy: 1e-6)
     }
 
     func testTrafficLimitVariants() {
@@ -332,12 +408,14 @@ final class ProbeBarCoreTests: XCTestCase {
         s1.popoverHeight = 725.4
         s1.aggregateChartMetric = .cpu
         s1.nodeChartMetrics = ["cf:n1": .latency, "cf:n2": .loss]
+        s1.nodeChartRanges = ["cf:n1": .twelveHours]
         try store.save(s1)
         let s2 = store.load()
         XCTAssertEqual(s2.popoverHeight, 725)
         XCTAssertEqual(s2.aggregateChartMetric, .cpu)
         XCTAssertEqual(s2.nodeChartMetrics["cf:n1"], .latency)
         XCTAssertEqual(s2.nodeChartMetrics["cf:n2"], .loss)
+        XCTAssertEqual(s2.nodeChartRanges["cf:n1"], .twelveHours)
         XCTAssertFalse(s1.sanitized().connectionDiffers(from: s2))
     }
 }

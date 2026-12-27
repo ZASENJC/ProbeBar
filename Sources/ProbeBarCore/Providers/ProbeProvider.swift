@@ -149,21 +149,38 @@ public enum ProviderRouter {
         }
     }
 
-    public static func fetchPing(
+    public static func fetchHistory(
         provider: ProviderKind,
         client: ProbeHTTPClient,
         base: String,
         credential: String,
         uuid: String,
-        hours: Int = 1
+        range: ChartRange = .oneHour
     ) async -> PingData? {
         switch provider {
         case .cfsm:
-            return await CFSMProvider.fetchPing(client: client, base: base, credential: credential, uuid: uuid, hours: hours)
+            return await CFSMProvider.fetchHistory(
+                client: client,
+                base: base,
+                credential: credential,
+                uuid: uuid,
+                range: range
+            )
         case .komari:
-            return await KomariProvider.fetchPing(client: client, base: base, apiKey: credential, uuid: uuid, hours: hours)
+            return await KomariProvider.fetchPing(
+                client: client,
+                base: base,
+                apiKey: credential,
+                uuid: uuid,
+                hours: range.wholeHours
+            )
         case .monitor:
-            return await MonitorProvider.fetchPing(client: client, base: base, uuid: uuid, hours: hours)
+            return await MonitorProvider.fetchPing(
+                client: client,
+                base: base,
+                uuid: uuid,
+                hours: range.wholeHours
+            )
         }
     }
 

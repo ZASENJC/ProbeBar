@@ -24,10 +24,10 @@ struct SettingsView: View {
 
         var subtitle: String {
             switch self {
-            case .connection: "配置探针服务地址、认证口令与请求参数"
-            case .display: "自定义菜单栏速率、弹层行为与告警阈值"
-            case .nodes: "选择要在状态栏弹层中展示的服务器节点"
-            case .about: "ProbeBar 原生 macOS 菜单栏探针监控"
+            case .connection: "配置探针服务地址与鉴权口令"
+            case .display: "自定义菜单栏、弹层与告警阈值"
+            case .nodes: "选择要在状态栏弹层中显示的节点"
+            case .about: "ProbeBar 原生 macOS 状态栏探针监控"
             }
         }
 
@@ -45,7 +45,7 @@ struct SettingsView: View {
             case .connection: .blue
             case .display: .indigo
             case .nodes: .teal
-            case .about: .secondary
+            case .about: .gray
             }
         }
     }
@@ -57,39 +57,103 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(SettingsTab.allCases, selection: $selectedTab) { tab in
-                HStack(spacing: 10) {
+                Label {
+                    Text(tab.title)
+                } icon: {
                     Image(systemName: tab.symbolName)
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 24, height: 24)
+                        .frame(width: 22, height: 22)
                         .background(
-                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(tab.badgeColor.gradient)
                         )
-                    Text(tab.title)
-                        .font(.system(size: 13, weight: .medium))
                 }
-                .padding(.vertical, 3)
                 .tag(tab)
             }
             .listStyle(.sidebar)
-            .toolbar(removing: .sidebarToggle)
-            .navigationSplitViewColumnWidth(min: 170, ideal: 184, max: 210)
+            .navigationSplitViewColumnWidth(min: 174, ideal: 190, max: 220)
             .safeAreaInset(edge: .bottom) {
                 sidebarStatusCapsule
                     .padding(.horizontal, 12)
                     .padding(.bottom, 12)
             }
         } detail: {
-            VStack(spacing: 0) {
-                detailHeader
-                detailContent
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.ultraThinMaterial)
+            detailContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle(activeTab.title)
+                .navigationSubtitle(activeTab.subtitle)
+                .toolbar {
+                    detailToolbar
+                }
         }
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 580, minHeight: 450)
+        .frame(minWidth: 600, minHeight: 450)
+    }
+
+    // MARK: - Native macOS Liquid Glass Toolbar
+
+    @ToolbarContentBuilder
+    private var detailToolbar: some ToolbarContent {
+        switch activeTab {
+        case .connection:
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    model.commitSettingsNow()
+                    model.runConnectionTest()
+                } label: {
+                    if model.testStatus == .testing {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Label("测试连接", systemImage: "bolt.horizontal.fill")
+                    }
+                }
+                .disabled(
+                    model.testStatus == .testing
+                        || model.settings.backendURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+            }
+        case .nodes:
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    model.refreshNodeOptions()
+                } label: {
+                    Label("获取列表", systemImage: "arrow.clockwise")
+                }
+                .disabled(
+                    model.isLoadingNodes
+                        || model.settings.backendURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+
+                Button("全选") {
+                    model.showAllNodes()
+                }
+                .disabled(model.nodePickerOptions.isEmpty && model.settings.hiddenNodes.isEmpty)
+
+                Button("全部隐藏") {
+                    model.hideAllListedNodes()
+                }
+                .disabled(model.nodePickerOptions.isEmpty)
+            }
+        case .display:
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    model.reconnectNow()
+                } label: {
+                    Label("刷新数据", systemImage: "arrow.clockwise")
+                }
+            }
+        case .about:
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    model.openWebDashboard()
+                } label: {
+                    Label("打开网页", systemImage: "safari")
+                }
+                .disabled(model.settings.backendURL.isEmpty)
+            }
+        }
     }
 
     // MARK: - Sidebar Live Status Capsule
@@ -109,7 +173,7 @@ struct SettingsView: View {
                 Text(model.snapshot.backendOK ? (model.snapshot.provider?.label ?? "已连接") : "未连接")
                     .font(.system(size: 10.5, weight: .semibold))
                     .lineLimit(1)
-                Text(model.snapshot.backendOK ? "在线 \(agg.online)/\(agg.total) · \(model.snapshot.transport.label)" : "等待配置或重连")
+                Text(model.snapshot.backendOK ? "在线 \(agg.online)/\(agg.total) · \(model.snapshot.transport.label)" : "等待配置")
                     .font(.system(size: 9.5).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -119,46 +183,6 @@ struct SettingsView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .probeGlassSurface(cornerRadius: 12)
-    }
-
-    // MARK: - Detail Header
-
-    private var detailHeader: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(activeTab.title)
-                    .font(.title2.weight(.semibold))
-                Text(activeTab.subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if activeTab == .connection {
-                Button {
-                    model.commitSettingsNow()
-                    model.runConnectionTest()
-                } label: {
-                    HStack(spacing: 5) {
-                        if model.testStatus == .testing {
-                            ProgressView()
-                                .controlSize(.mini)
-                        } else {
-                            Image(systemName: "bolt.horizontal.fill")
-                                .font(.system(size: 11))
-                        }
-                        Text("测试连接")
-                    }
-                }
-                .probeGlassProminentButton()
-                .disabled(
-                    model.testStatus == .testing
-                        || model.settings.backendURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                )
-            }
-        }
-        .padding(.horizontal, 22)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
     }
 
     @ViewBuilder
@@ -221,7 +245,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
     }
 
     @ViewBuilder
@@ -360,7 +383,7 @@ struct SettingsView: View {
                     Text("CPU 告警阈值")
                     Spacer()
                     Slider(value: $model.settings.cpuWarnPct, in: 30...100, step: 5)
-                        .frame(width: 170)
+                        .frame(width: 180)
                     Text("\(Int(model.settings.cpuWarnPct))%")
                         .font(.body.monospacedDigit())
                         .frame(width: 38, alignment: .trailing)
@@ -371,7 +394,7 @@ struct SettingsView: View {
                     Text("内存告警阈值")
                     Spacer()
                     Slider(value: $model.settings.memWarnPct, in: 30...100, step: 5)
-                        .frame(width: 170)
+                        .frame(width: 180)
                     Text("\(Int(model.settings.memWarnPct))%")
                         .font(.body.monospacedDigit())
                         .frame(width: 38, alignment: .trailing)
@@ -387,72 +410,34 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
     }
 
     // MARK: - Nodes Tab
 
     private var nodesTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ProbeGlassGroup {
-                HStack(spacing: 8) {
-                    Button {
-                        model.refreshNodeOptions()
-                    } label: {
-                        Label("获取节点列表", systemImage: "arrow.clockwise")
+        Form {
+            Section {
+                if model.nodePickerOptions.isEmpty {
+                    HStack {
+                        Spacer()
+                        VStack(spacing: 8) {
+                            Image(systemName: "server.rack")
+                                .font(.system(size: 26, weight: .light))
+                                .foregroundStyle(.tertiary)
+                            Text("尚未获取节点列表")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Text("点击右上角工具栏的「获取列表」按钮加载服务器。")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 28)
+                        Spacer()
                     }
-                    .probeGlassProminentButton()
-                    .disabled(
-                        model.isLoadingNodes
-                            || model.settings.backendURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    )
-
-                    Button("全选") {
-                        model.showAllNodes()
-                    }
-                    .probeGlassButton()
-                    .disabled(model.nodePickerOptions.isEmpty && model.settings.hiddenNodes.isEmpty)
-
-                    Button("全部隐藏") {
-                        model.hideAllListedNodes()
-                    }
-                    .probeGlassButton()
-                    .disabled(model.nodePickerOptions.isEmpty)
-
-                    Spacer()
-
-                    if !model.nodePickerStatus.isEmpty {
-                        Text(model.nodePickerStatus)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-            }
-            .padding(.horizontal, 22)
-
-            if model.nodePickerOptions.isEmpty {
-                VStack(spacing: 8) {
-                    Spacer()
-                    Image(systemName: "server.rack")
-                        .font(.system(size: 28, weight: .light))
-                        .foregroundStyle(.tertiary)
-                    Text("尚未获取节点列表")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Text("点击上方「获取节点列表」即可勾选需要在弹层中展示的服务器。")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity)
-                .probeGlassSurface(cornerRadius: 14)
-                .padding(.horizontal, 22)
-            } else {
-                List(model.nodePickerOptions) { option in
-                    let isVisible = !model.settings.hiddenNodes.contains(option.uuid)
-                    let liveNode = model.snapshot.nodes.first { $0.uuid == option.uuid }
-                    HStack(spacing: 8) {
+                } else {
+                    ForEach(model.nodePickerOptions) { option in
+                        let isVisible = !model.settings.hiddenNodes.contains(option.uuid)
+                        let liveNode = model.snapshot.nodes.first { $0.uuid == option.uuid }
                         Toggle(isOn: Binding(
                             get: { isVisible },
                             set: { model.toggleNodeHidden(option.uuid, visible: $0) }
@@ -478,27 +463,31 @@ struct SettingsView: View {
                                 }
                             }
                         }
-                        .toggleStyle(.checkbox)
                     }
-                    .padding(.vertical, 2)
                 }
-                .scrollContentBackground(.hidden)
-                .probeGlassSurface(cornerRadius: 14)
-                .padding(.horizontal, 22)
+            } header: {
+                HStack {
+                    Text("可见节点")
+                    Spacer()
+                    if !model.nodePickerStatus.isEmpty {
+                        Text(model.nodePickerStatus)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } footer: {
+                Text("取消勾选仅在弹层列表中隐藏；菜单栏图标与总速率仍统计全部节点。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-
-            Text("取消勾选仅在弹层列表中隐藏；菜单栏图标与总速率仍统计全部节点。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 22)
-                .padding(.bottom, 16)
         }
+        .formStyle(.grouped)
     }
 
     // MARK: - About Tab
 
     private var aboutTab: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 18) {
             Spacer()
 
             ZStack {
@@ -509,8 +498,8 @@ struct SettingsView: View {
                     .font(.system(size: 19, weight: .medium))
                     .foregroundStyle(.primary)
             }
-            .frame(width: 92, height: 92)
-            .probeInteractiveGlassCard(cornerRadius: 24)
+            .frame(width: 96, height: 96)
+            .probeInteractiveGlassCard(cornerRadius: 26)
 
             VStack(spacing: 4) {
                 Text("ProbeBar")
@@ -528,7 +517,7 @@ struct SettingsView: View {
 
             ProbeGlassGroup {
                 HStack(spacing: 8) {
-                    ForEach(["Swift 6", "SwiftUI", "Swift Charts", "Liquid Glass"], id: \.self) { badge in
+                    ForEach(["Swift 6", "SwiftUI", "AppKit", "Liquid Glass"], id: \.self) { badge in
                         Text(badge)
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.secondary)
@@ -539,15 +528,13 @@ struct SettingsView: View {
                 }
             }
 
-            HStack(spacing: 10) {
-                Button {
-                    model.openWebDashboard()
-                } label: {
-                    Label("在浏览器打开当前面板", systemImage: "safari")
-                }
-                .probeGlassProminentButton()
-                .disabled(model.settings.backendURL.isEmpty)
+            Button {
+                model.openWebDashboard()
+            } label: {
+                Label("在浏览器打开当前面板", systemImage: "safari")
             }
+            .probeGlassProminentButton()
+            .disabled(model.settings.backendURL.isEmpty)
             .padding(.top, 4)
 
             Spacer()
