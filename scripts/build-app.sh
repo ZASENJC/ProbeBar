@@ -72,51 +72,41 @@ func renderIcon(px: Int) -> Data {
     let bgRect = NSRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
     let corner = bgRect.width * 0.225
 
-    // Deep ocean-slate gradient squircle
+    // Monochrome black/charcoal gradient squircle
     let bgPath = NSBezierPath(roundedRect: bgRect, xRadius: corner, yRadius: corner)
     let grad = NSGradient(colors: [
-        NSColor(calibratedRed: 0.07, green: 0.13, blue: 0.24, alpha: 1.0),
-        NSColor(calibratedRed: 0.04, green: 0.07, blue: 0.14, alpha: 1.0),
+        NSColor(calibratedWhite: 0.16, alpha: 1.0),
+        NSColor(calibratedWhite: 0.04, alpha: 1.0),
     ])!
     grad.draw(in: bgPath, angle: -90)
 
-    // Subtle inner rim highlight
-    NSColor.white.withAlphaComponent(0.14).setStroke()
+    // Subtle monochrome inner rim highlight
+    NSColor.white.withAlphaComponent(0.16).setStroke()
     bgPath.lineWidth = max(1, s * 0.012)
     bgPath.stroke()
 
-    // Monitor bezel
-    let bezelW = s * 0.60
-    let bezelH = s * 0.40
+    // Centered monitor frame (no stand)
+    let bezelW = s * 0.62
+    let bezelH = s * 0.45
     let bezelX = (s - bezelW) / 2
-    let bezelY = s * 0.36
+    let bezelY = (s - bezelH) / 2
     let bezelRect = NSRect(x: bezelX, y: bezelY, width: bezelW, height: bezelH)
-    let bezelPath = NSBezierPath(roundedRect: bezelRect, xRadius: s * 0.055, yRadius: s * 0.055)
-    NSColor(calibratedRed: 0.22, green: 0.74, blue: 0.97, alpha: 0.14).setFill()
+    let bezelPath = NSBezierPath(roundedRect: bezelRect, xRadius: s * 0.075, yRadius: s * 0.075)
+    NSColor.white.withAlphaComponent(0.06).setFill()
     bezelPath.fill()
-    NSColor(calibratedRed: 0.22, green: 0.74, blue: 0.97, alpha: 0.95).setStroke()
-    bezelPath.lineWidth = max(1.5, s * 0.042)
+    NSColor.white.withAlphaComponent(0.95).setStroke()
+    bezelPath.lineWidth = max(1.5, s * 0.044)
     bezelPath.stroke()
 
-    // Monitor stand neck + base
+    // Pure white cloud centered inside the monitor screen
     let cx = s * 0.5
-    let stand = NSBezierPath()
-    stand.move(to: NSPoint(x: cx, y: bezelY))
-    stand.line(to: NSPoint(x: cx, y: s * 0.25))
-    stand.move(to: NSPoint(x: cx - s * 0.13, y: s * 0.24))
-    stand.line(to: NSPoint(x: cx + s * 0.13, y: s * 0.24))
-    stand.lineWidth = max(1.5, s * 0.042)
-    stand.lineCapStyle = .round
-    stand.stroke()
-
-    // Cloud inside the monitor screen
     let cloud = NSBezierPath()
     let baseY = bezelY + bezelH * 0.27
-    cloud.appendOval(in: NSRect(x: cx - s * 0.145, y: baseY, width: s * 0.125, height: s * 0.125))
-    cloud.appendOval(in: NSRect(x: cx - s * 0.08, y: baseY + s * 0.03, width: s * 0.165, height: s * 0.165))
-    cloud.appendOval(in: NSRect(x: cx + s * 0.03, y: baseY, width: s * 0.115, height: s * 0.115))
-    cloud.appendRect(NSRect(x: cx - s * 0.085, y: baseY, width: s * 0.175, height: s * 0.07))
-    NSColor(calibratedRed: 0.20, green: 0.83, blue: 0.60, alpha: 1.0).setFill()
+    cloud.appendOval(in: NSRect(x: cx - s * 0.155, y: baseY, width: s * 0.132, height: s * 0.132))
+    cloud.appendOval(in: NSRect(x: cx - s * 0.085, y: baseY + s * 0.032, width: s * 0.175, height: s * 0.175))
+    cloud.appendOval(in: NSRect(x: cx + s * 0.032, y: baseY, width: s * 0.122, height: s * 0.122))
+    cloud.appendRect(NSRect(x: cx - s * 0.09, y: baseY, width: s * 0.185, height: s * 0.075))
+    NSColor.white.setFill()
     cloud.fill()
 
     NSGraphicsContext.restoreGraphicsState()

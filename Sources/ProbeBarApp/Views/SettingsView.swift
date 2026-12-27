@@ -309,13 +309,12 @@ struct SettingsView: View {
         VStack(spacing: 14) {
             Spacer()
             ZStack {
-                Image(systemName: "display")
-                    .font(.system(size: 46, weight: .light))
-                    .foregroundStyle(Color.accentColor)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.85), lineWidth: 2.5)
+                    .frame(width: 52, height: 38)
                 Image(systemName: "cloud.fill")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Color.green)
-                    .offset(y: -5)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.primary)
             }
 
             Text("ProbeBar")

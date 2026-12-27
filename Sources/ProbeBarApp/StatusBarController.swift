@@ -297,7 +297,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         NSApp.terminate(nil)
     }
 
-    // MARK: - Native Vector Template Icon (Monitor + Cloud) & Two-Line Rate Text
+    // MARK: - Native Vector Template Icon (Frameless Monitor + Cloud) & Two-Line Rate Text
 
     private static func renderStatusIcon(state: TrayIconState) -> NSImage {
         let size = NSSize(width: 19, height: 16)
@@ -305,41 +305,31 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             let ctx = NSGraphicsContext.current?.cgContext
             NSColor.labelColor.set()
 
-            // Monitor bezel (16:10 widescreen display outline)
-            let bezel = NSRect(x: 1.5, y: 4.1, width: 16.0, height: 10.6)
-            let bezelPath = NSBezierPath(roundedRect: bezel, xRadius: 2.0, yRadius: 2.0)
-            bezelPath.lineWidth = 1.3
+            // Monitor bezel (centered, no stand)
+            let bezel = NSRect(x: 1.5, y: 2.2, width: 16.0, height: 11.6)
+            let bezelPath = NSBezierPath(roundedRect: bezel, xRadius: 2.4, yRadius: 2.4)
+            bezelPath.lineWidth = 1.35
             bezelPath.stroke()
-
-            // Monitor stand neck + base
-            let stand = NSBezierPath()
-            stand.move(to: NSPoint(x: rect.midX, y: 4.1))
-            stand.line(to: NSPoint(x: rect.midX, y: 2.0))
-            stand.move(to: NSPoint(x: rect.midX - 3.3, y: 1.8))
-            stand.line(to: NSPoint(x: rect.midX + 3.3, y: 1.8))
-            stand.lineWidth = 1.3
-            stand.lineCapStyle = .round
-            stand.stroke()
 
             // Solid cloud silhouette centered inside the monitor screen
             let cloud = NSBezierPath()
-            let baseY: CGFloat = 7.15
+            let baseY: CGFloat = 5.45
             // Left puff
-            cloud.appendOval(in: NSRect(x: 5.7, y: baseY, width: 3.1, height: 3.1))
+            cloud.appendOval(in: NSRect(x: 5.45, y: baseY, width: 3.3, height: 3.3))
             // Center-top puff
-            cloud.appendOval(in: NSRect(x: 7.45, y: baseY + 0.7, width: 4.2, height: 4.2))
+            cloud.appendOval(in: NSRect(x: 7.3, y: baseY + 0.75, width: 4.5, height: 4.5))
             // Right puff
-            cloud.appendOval(in: NSRect(x: 10.35, y: baseY, width: 2.95, height: 2.95))
+            cloud.appendOval(in: NSRect(x: 10.4, y: baseY, width: 3.15, height: 3.15))
             // Flat cloud bottom bridge
-            cloud.appendRect(NSRect(x: 7.25, y: baseY, width: 4.55, height: 1.75))
+            cloud.appendRect(NSRect(x: 7.1, y: baseY, width: 4.85, height: 1.85))
             cloud.fill()
 
             let isOffline = state.severity == .down || (state.severity == .err && !state.hasOfflineBadge)
             if isOffline {
                 // Clear halo cutout + crisp diagonal slash (Apple `.slash` style)
                 let slash = NSBezierPath()
-                slash.move(to: NSPoint(x: 3.2, y: 2.3))
-                slash.line(to: NSPoint(x: 15.8, y: 14.9))
+                slash.move(to: NSPoint(x: 3.0, y: 1.8))
+                slash.line(to: NSPoint(x: 16.0, y: 14.2))
                 slash.lineCapStyle = .round
 
                 ctx?.saveGState()

@@ -63,7 +63,7 @@ struct ChartMetricSwitcher: View {
             menu.addItem(item)
         }
         // Keep coordinator alive for the synchronous duration of `popUp`.
-        withExtendedLifetime(coordinator) {
+        _ = withExtendedLifetime(coordinator) {
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: anchor)
         }
     }
