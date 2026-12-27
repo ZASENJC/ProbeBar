@@ -221,8 +221,8 @@ public enum KomariProvider {
                 {
                     let onlineSet = Set((payload["online"] as? [String]) ?? [])
                     let liveMap = (payload["data"] as? [String: [String: Any]]) ?? [:]
-                    let snaps = nodes.values
-                        .map { info in
+                    let snaps: [NodeSnapshot] = nodes.values
+                        .map { (info: ClientInfo) -> NodeSnapshot in
                             let online = onlineSet.contains(info.uuid)
                             return snapshot(info: info, online: online, report: liveMap[info.uuid])
                         }

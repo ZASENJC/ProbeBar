@@ -12,7 +12,7 @@ public enum MonitorProvider {
         else {
             throw ProbeError.message("解析极简探针 /api/nodes 失败")
         }
-        return rawNodes.map { item in
+        return rawNodes.map { (item: [String: Any]) -> NodeSnapshot in
             let id = jsonInt(item["id"])
             let rawName = jsonString(item["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
             let name = rawName.isEmpty ? "节点 \(id)" : rawName
