@@ -399,7 +399,7 @@ struct PopoverView: View {
                 .frame(maxWidth: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 6) {
+                    VStack(spacing: 6) {
                         ForEach(nodes) { node in
                             let nodeMetric = model.nodeChartMetric(for: node.uuid)
                             NodeRowView(
@@ -417,16 +417,18 @@ struct PopoverView: View {
                                     model.setNodeChartMetric(for: node.uuid, metric: metric)
                                 },
                                 onToggle: {
-                                    withAnimation(.snappy(duration: 0.2)) {
+                                    withAnimation(.easeInOut(duration: 0.18)) {
                                         model.toggleNodeExpanded(node.uuid)
                                     }
                                 }
                             )
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .top)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                 }
+                .clipped()
             }
         }
     }

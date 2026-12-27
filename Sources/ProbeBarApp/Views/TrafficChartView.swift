@@ -93,11 +93,15 @@ private final class MetricMenuTarget: NSObject {
     }
 }
 
+private final class PassThroughAnchorView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 private struct MenuAnchorRepresentable: NSViewRepresentable {
     @Binding var anchorView: NSView?
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
+        let view = PassThroughAnchorView()
         DispatchQueue.main.async {
             anchorView = view
         }

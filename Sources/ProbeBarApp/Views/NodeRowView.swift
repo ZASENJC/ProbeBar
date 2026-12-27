@@ -15,9 +15,11 @@ struct NodeRowView: View {
     let onSelectChartMetric: (ChartMetric) -> Void
     let onToggle: () -> Void
 
+    @State private var isHeaderHovering = false
+
     var body: some View {
-        VStack(spacing: 0) {
-            // Collapsed header row
+        VStack(alignment: .leading, spacing: 0) {
+            // Collapsed header row — full-width hit target
             Button(action: onToggle) {
                 HStack(spacing: 7) {
                     statusDot
@@ -38,26 +40,33 @@ struct NodeRowView: View {
                         .foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
+                .background(isHeaderHovering ? Color.primary.opacity(0.035) : .clear)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .contentShape(Rectangle())
+            .onHover { isHeaderHovering = $0 }
 
-            // Expanded detail section
+            // Expanded detail section — stays strictly inside the card frame
             if isExpanded {
                 Divider()
                     .padding(.horizontal, 10)
                 expandedBody
                     .padding(.horizontal, 10)
                     .padding(.vertical, 9)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.opacity)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(isExpanded ? Color.primary.opacity(0.045) : Color.primary.opacity(0.025))
         )
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(Color.primary.opacity(isExpanded ? 0.12 : 0.06), lineWidth: 0.75)
@@ -169,21 +178,31 @@ struct NodeRowView: View {
                     }
                 }
 
-                // Live + cumulative network & system specs
-                LazyVGrid(
-                    columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
-                    alignment: .leading,
-                    spacing: 4
-                ) {
-                    InfoCell(label: "实时速率", value: "↑\(ProbeFormat.rate(node.netUp))  ↓\(ProbeFormat.rate(node.netDown))")
-                    InfoCell(label: "累计流量", value: "↑\(ProbeFormat.bytes(node.totalUp))  ↓\(ProbeFormat.bytes(node.totalDown))")
-                    InfoCell(label: "运行时间", value: ProbeFormat.uptime(node.uptimeSecs))
-                    InfoCell(label: "连接数", value: "TCP \(node.tcp) · UDP \(node.udp)")
-                    if !node.os.isEmpty {
-                        InfoCell(label: "系统", value: node.arch.isEmpty ? node.os : "\(node.os) (\(node.arch))")
+                // Live + cumulative network & system specs (non-lazy 2-column layout)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .top, spacing: 8) {
+                        InfoCell(label: "实时速率", value: "↑\(ProbeFormat.rate(node.netUp))  ↓\(ProbeFormat.rate(node.netDown))")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        InfoCell(label: "累计流量", value: "↑\(ProbeFormat.bytes(node.totalUp))  ↓\(ProbeFormat.bytes(node.totalDown))")
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    if let exp = node.expiredAt {
-                        InfoCell(label: "到期", value: "\(exp) (\(ProbeFormat.expiryBadge(expiredAt: exp)))")
+                    HStack(alignment: .top, spacing: 8) {
+                        InfoCell(label: "运行时间", value: ProbeFormat.uptime(node.uptimeSecs))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        InfoCell(label: "连接数", value: "TCP \(node.tcp) · UDP \(node.udp)")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if !node.os.isEmpty || node.expiredAt != nil {
+                        HStack(alignment: .top, spacing: 8) {
+                            if !node.os.isEmpty {
+                                InfoCell(label: "系统", value: node.arch.isEmpty ? node.os : "\(node.os) (\(node.arch))")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            if let exp = node.expiredAt {
+                                InfoCell(label: "到期", value: "\(exp) (\(ProbeFormat.expiryBadge(expiredAt: exp)))")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
                     }
                 }
 
@@ -296,13 +315,16 @@ private struct MetricBarRow: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 44, alignment: .leading)
 
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule(style: .continuous)
-                        .fill(Color.primary.opacity(0.08))
-                    Capsule(style: .continuous)
-                        .fill(tint)
-                        .frame(width: max(0, min(1, ratio)) * geo.size.width)
+            Canvas { ctx, size in
+                let bg = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height / 2)
+                ctx.fill(bg, with: .color(.primary.opacity(0.08)))
+                let fillW = max(0, min(1, ratio)) * size.width
+                if fillW > 0 {
+                    let fg = Path(
+                        roundedRect: CGRect(x: 0, y: 0, width: fillW, height: size.height),
+                        cornerRadius: size.height / 2
+                    )
+                    ctx.fill(fg, with: .color(tint))
                 }
             }
             .frame(height: 5.5)
