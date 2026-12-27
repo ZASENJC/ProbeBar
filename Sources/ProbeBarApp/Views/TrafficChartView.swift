@@ -1,31 +1,27 @@
+import AppKit
 import Charts
 import ProbeBarCore
 import SwiftUI
 
 /// Compact native dropdown button for switching chart telemetry between
-/// 速率 / 延迟 / 丢包 / CPU.
+/// 速率 / 延迟 / 丢包 / CPU. Renders an exact-sized SwiftUI pill and opens a
+/// genuine AppKit `NSMenu` so macOS `NSPopUpButton` never overrides icon/text sizing.
 struct ChartMetricSwitcher: View {
     let selection: ChartMetric
     let onSelect: (ChartMetric) -> Void
 
+    @State private var isHovering = false
+    @State private var anchorView: NSView?
+
     var body: some View {
-        Menu {
-            ForEach(ChartMetric.allCases) { metric in
-                Button {
-                    onSelect(metric)
-                } label: {
-                    if selection == metric {
-                        Label(metric.fullLabel, systemImage: "checkmark")
-                    } else {
-                        Label(metric.fullLabel, systemImage: metric.symbolName)
-                    }
-                }
-            }
+        Button {
+            showNativeMenu()
         } label: {
             HStack(spacing: 3.5) {
                 Image(systemName: selection.symbolName)
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(metricTint(selection))
+                    .frame(width: 11, height: 11)
                 Text(selection.label)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.primary)
@@ -37,14 +33,39 @@ struct ChartMetricSwitcher: View {
             .padding(.vertical, 2.5)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color.primary.opacity(0.07))
+                    .fill(Color.primary.opacity(isHovering ? 0.12 : 0.07))
             )
             .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .background(MenuAnchorRepresentable(anchorView: $anchorView))
         .help("切换实时图表指标：速率 / 延迟 / 丢包 / CPU")
+    }
+
+    private func showNativeMenu() {
+        guard let anchor = anchorView else { return }
+        let menu = NSMenu()
+        let coordinator = MetricMenuTarget(onSelect: onSelect)
+        for metric in ChartMetric.allCases {
+            let item = NSMenuItem(
+                title: metric.fullLabel,
+                action: #selector(MetricMenuTarget.pick(_:)),
+                keyEquivalent: ""
+            )
+            item.target = coordinator
+            item.representedObject = metric
+            item.state = (metric == selection) ? .on : .off
+            if let img = NSImage(systemSymbolName: metric.symbolName, accessibilityDescription: metric.fullLabel) {
+                let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+                item.image = img.withSymbolConfiguration(cfg) ?? img
+            }
+            menu.addItem(item)
+        }
+        // Keep coordinator alive for the synchronous duration of `popUp`.
+        withExtendedLifetime(coordinator) {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: anchor)
+        }
     }
 
     private func metricTint(_ metric: ChartMetric) -> Color {
@@ -53,6 +74,41 @@ struct ChartMetricSwitcher: View {
         case .latency: .cyan
         case .loss: .orange
         case .cpu: .purple
+        }
+    }
+}
+
+@MainActor
+private final class MetricMenuTarget: NSObject {
+    let onSelect: (ChartMetric) -> Void
+
+    init(onSelect: @escaping (ChartMetric) -> Void) {
+        self.onSelect = onSelect
+    }
+
+    @objc func pick(_ sender: NSMenuItem) {
+        if let metric = sender.representedObject as? ChartMetric {
+            onSelect(metric)
+        }
+    }
+}
+
+private struct MenuAnchorRepresentable: NSViewRepresentable {
+    @Binding var anchorView: NSView?
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            anchorView = view
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if anchorView !== nsView {
+            DispatchQueue.main.async {
+                anchorView = nsView
+            }
         }
     }
 }

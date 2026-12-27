@@ -85,28 +85,39 @@ func renderIcon(px: Int) -> Data {
     bgPath.lineWidth = max(1, s * 0.012)
     bgPath.stroke()
 
-    // Outer telemetry ring
-    let cx = s * 0.5
-    let cy = s * 0.5
-    let ringR = s * 0.27
-    let ring = NSBezierPath(ovalIn: NSRect(x: cx - ringR, y: cy - ringR, width: ringR * 2, height: ringR * 2))
+    // Monitor bezel
+    let bezelW = s * 0.60
+    let bezelH = s * 0.40
+    let bezelX = (s - bezelW) / 2
+    let bezelY = s * 0.36
+    let bezelRect = NSRect(x: bezelX, y: bezelY, width: bezelW, height: bezelH)
+    let bezelPath = NSBezierPath(roundedRect: bezelRect, xRadius: s * 0.055, yRadius: s * 0.055)
+    NSColor(calibratedRed: 0.22, green: 0.74, blue: 0.97, alpha: 0.14).setFill()
+    bezelPath.fill()
     NSColor(calibratedRed: 0.22, green: 0.74, blue: 0.97, alpha: 0.95).setStroke()
-    ring.lineWidth = max(1.5, s * 0.055)
-    ring.stroke()
+    bezelPath.lineWidth = max(1.5, s * 0.042)
+    bezelPath.stroke()
 
-    // Pulse dot
-    let dotR = s * 0.095
-    let dot = NSBezierPath(ovalIn: NSRect(x: cx - dotR, y: cy - dotR, width: dotR * 2, height: dotR * 2))
+    // Monitor stand neck + base
+    let cx = s * 0.5
+    let stand = NSBezierPath()
+    stand.move(to: NSPoint(x: cx, y: bezelY))
+    stand.line(to: NSPoint(x: cx, y: s * 0.25))
+    stand.move(to: NSPoint(x: cx - s * 0.13, y: s * 0.24))
+    stand.line(to: NSPoint(x: cx + s * 0.13, y: s * 0.24))
+    stand.lineWidth = max(1.5, s * 0.042)
+    stand.lineCapStyle = .round
+    stand.stroke()
+
+    // Cloud inside the monitor screen
+    let cloud = NSBezierPath()
+    let baseY = bezelY + bezelH * 0.27
+    cloud.appendOval(in: NSRect(x: cx - s * 0.145, y: baseY, width: s * 0.125, height: s * 0.125))
+    cloud.appendOval(in: NSRect(x: cx - s * 0.08, y: baseY + s * 0.03, width: s * 0.165, height: s * 0.165))
+    cloud.appendOval(in: NSRect(x: cx + s * 0.03, y: baseY, width: s * 0.115, height: s * 0.115))
+    cloud.appendRect(NSRect(x: cx - s * 0.085, y: baseY, width: s * 0.175, height: s * 0.07))
     NSColor(calibratedRed: 0.20, green: 0.83, blue: 0.60, alpha: 1.0).setFill()
-    dot.fill()
-
-    // Status accent arc
-    let arc = NSBezierPath()
-    arc.appendArc(withCenter: NSPoint(x: cx, y: cy), radius: ringR, startAngle: 20, endAngle: 120)
-    NSColor(calibratedRed: 0.20, green: 0.83, blue: 0.60, alpha: 1.0).setStroke()
-    arc.lineWidth = max(1.5, s * 0.055)
-    arc.lineCapStyle = .round
-    arc.stroke()
+    cloud.fill()
 
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!

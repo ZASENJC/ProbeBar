@@ -223,15 +223,20 @@ struct PopoverView: View {
     private func aggregateChartLegend(_ agg: FleetAggregate) -> some View {
         switch model.settings.aggregateChartMetric {
         case .rate:
-            HStack(spacing: 6) {
-                Label("上行", systemImage: "circle.fill")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.green)
-                Label("下行", systemImage: "circle.fill")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(Color.accentColor)
+            HStack(spacing: 7) {
+                HStack(spacing: 3.5) {
+                    Circle().fill(Color.green).frame(width: 5.5, height: 5.5)
+                    Text("上行")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                HStack(spacing: 3.5) {
+                    Circle().fill(Color.accentColor).frame(width: 5.5, height: 5.5)
+                    Text("下行")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
             }
-            .labelStyle(TinyDotLabelStyle())
         case .latency:
             Text(agg.avgLatencyMs.map { "均值 \(Int($0.rounded())) ms" } ?? "无延迟数据")
                 .font(.system(size: 10).monospacedDigit())
@@ -527,15 +532,6 @@ private struct FilterChipIcon: View {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(active ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.055))
             )
-    }
-}
-
-private struct TinyDotLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 3) {
-            configuration.icon.font(.system(size: 6))
-            configuration.title.foregroundStyle(.secondary)
-        }
     }
 }
 

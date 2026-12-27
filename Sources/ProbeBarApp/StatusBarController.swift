@@ -297,62 +297,83 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         NSApp.terminate(nil)
     }
 
-    // MARK: - Native Vector Template Icon & Two-Line Rate Text
+    // MARK: - Native Vector Template Icon (Monitor + Cloud) & Two-Line Rate Text
 
     private static func renderStatusIcon(state: TrayIconState) -> NSImage {
-        let size = NSSize(width: 16, height: 16)
+        let size = NSSize(width: 19, height: 16)
         let image = NSImage(size: size, flipped: false) { rect in
+            let ctx = NSGraphicsContext.current?.cgContext
             NSColor.labelColor.set()
-            let center = NSPoint(x: rect.midX, y: rect.midY)
-            let radius: CGFloat = 5.0
 
-            // Outer ring (~11.35pt optical diameter, matching native macOS menu bar icons)
-            let ring = NSBezierPath(
-                ovalIn: NSRect(
-                    x: center.x - radius,
-                    y: center.y - radius,
-                    width: radius * 2,
-                    height: radius * 2
-                )
-            )
-            ring.lineWidth = 1.35
+            // Monitor bezel (16:10 widescreen display outline)
+            let bezel = NSRect(x: 1.5, y: 4.1, width: 16.0, height: 10.6)
+            let bezelPath = NSBezierPath(roundedRect: bezel, xRadius: 2.0, yRadius: 2.0)
+            bezelPath.lineWidth = 1.3
+            bezelPath.stroke()
 
-            if state.severity == .down || (state.severity == .err && !state.hasOfflineBadge) {
-                ring.stroke()
-                // Diagonal slash for offline / unreachable
+            // Monitor stand neck + base
+            let stand = NSBezierPath()
+            stand.move(to: NSPoint(x: rect.midX, y: 4.1))
+            stand.line(to: NSPoint(x: rect.midX, y: 2.0))
+            stand.move(to: NSPoint(x: rect.midX - 3.3, y: 1.8))
+            stand.line(to: NSPoint(x: rect.midX + 3.3, y: 1.8))
+            stand.lineWidth = 1.3
+            stand.lineCapStyle = .round
+            stand.stroke()
+
+            // Solid cloud silhouette centered inside the monitor screen
+            let cloud = NSBezierPath()
+            let baseY: CGFloat = 7.15
+            // Left puff
+            cloud.appendOval(in: NSRect(x: 5.7, y: baseY, width: 3.1, height: 3.1))
+            // Center-top puff
+            cloud.appendOval(in: NSRect(x: 7.45, y: baseY + 0.7, width: 4.2, height: 4.2))
+            // Right puff
+            cloud.appendOval(in: NSRect(x: 10.35, y: baseY, width: 2.95, height: 2.95))
+            // Flat cloud bottom bridge
+            cloud.appendRect(NSRect(x: 7.25, y: baseY, width: 4.55, height: 1.75))
+            cloud.fill()
+
+            let isOffline = state.severity == .down || (state.severity == .err && !state.hasOfflineBadge)
+            if isOffline {
+                // Clear halo cutout + crisp diagonal slash (Apple `.slash` style)
                 let slash = NSBezierPath()
-                slash.move(to: NSPoint(x: 3.4, y: 3.4))
-                slash.line(to: NSPoint(x: 12.6, y: 12.6))
-                slash.lineWidth = 1.4
+                slash.move(to: NSPoint(x: 3.2, y: 2.3))
+                slash.line(to: NSPoint(x: 15.8, y: 14.9))
                 slash.lineCapStyle = .round
-                slash.stroke()
-            } else {
-                ring.stroke()
-                // Inner pulse dot
-                let dotR: CGFloat = 1.65
-                let core = NSBezierPath(
-                    ovalIn: NSRect(
-                        x: center.x - dotR,
-                        y: center.y - dotR,
-                        width: dotR * 2,
-                        height: dotR * 2
-                    )
-                )
-                core.fill()
 
-                // Warning / partial-offline corner indicator
-                if state.severity == .warn || state.severity == .err || state.hasOfflineBadge {
-                    let badgeR: CGFloat = 1.75
-                    let badge = NSBezierPath(
-                        ovalIn: NSRect(
-                            x: rect.maxX - badgeR * 2 - 0.8,
-                            y: rect.maxY - badgeR * 2 - 0.8,
-                            width: badgeR * 2,
-                            height: badgeR * 2
-                        )
-                    )
-                    badge.fill()
-                }
+                ctx?.saveGState()
+                ctx?.setBlendMode(.clear)
+                slash.lineWidth = 3.0
+                slash.stroke()
+                ctx?.restoreGState()
+
+                NSColor.labelColor.set()
+                slash.lineWidth = 1.4
+                slash.stroke()
+            } else if state.severity == .warn || state.severity == .err || state.hasOfflineBadge {
+                // Top-right status dot with clear halo cutout so it never muddles the bezel
+                let badgeCenter = NSPoint(x: bezel.maxX - 0.3, y: bezel.maxY - 0.3)
+                let haloR: CGFloat = 2.6
+                let dotR: CGFloat = 1.75
+
+                ctx?.saveGState()
+                ctx?.setBlendMode(.clear)
+                NSBezierPath(ovalIn: NSRect(
+                    x: badgeCenter.x - haloR,
+                    y: badgeCenter.y - haloR,
+                    width: haloR * 2,
+                    height: haloR * 2
+                )).fill()
+                ctx?.restoreGState()
+
+                NSColor.labelColor.set()
+                NSBezierPath(ovalIn: NSRect(
+                    x: badgeCenter.x - dotR,
+                    y: badgeCenter.y - dotR,
+                    width: dotR * 2,
+                    height: dotR * 2
+                )).fill()
             }
             return true
         }

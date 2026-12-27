@@ -308,9 +308,15 @@ struct SettingsView: View {
     private var aboutTab: some View {
         VStack(spacing: 14) {
             Spacer()
-            Image(systemName: "waveform.path.ecg.rectangle")
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(Color.accentColor)
+            ZStack {
+                Image(systemName: "display")
+                    .font(.system(size: 46, weight: .light))
+                    .foregroundStyle(Color.accentColor)
+                Image(systemName: "cloud.fill")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(Color.green)
+                    .offset(y: -5)
+            }
 
             Text("ProbeBar")
                 .font(.title2.weight(.semibold))
